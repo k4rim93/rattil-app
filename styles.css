@@ -354,3 +354,5 @@ body.light.recitation-session-active .recitation-mushaf-paper{border-radius:18px
 
 .recitation-history-words .possible{color:#f3c76b;background:#8a6a1d66}
 .mistake-ok{min-height:30px;padding:0 10px;border-radius:999px;border:1px solid rgba(127,214,168,.5);background:transparent;color:#7fd6a8;font-size:12px}
+
+.diag-audio-row{margin:12px 0}.diag-audio-row .diag-audio{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid rgba(212,175,55,.6);color:#e8c968;background:transparent}
