@@ -322,6 +322,10 @@ function fillSessionSummary(session){
   const headline=document.createElement('p');headline.className='session-summary-headline';
   headline.textContent=summary.tiers.red||summary.tiers.possible?(`غلطات: ${toArabic(summary.tiers.red)}`+(summary.tiers.possible?` · محتملة (أصفر): ${toArabic(summary.tiers.possible)}`:'')):(noCheck?'مفيش فحص غلطات للجلسة دي.':'مفيش غلطات.');
   content.append(headline);
+  if(diagEnabled()){const hostRow=document.createElement('div');hostRow.className='diag-audio-row';const b=document.createElement('button');b.type='button';b.className='quiet-link diag-audio';const note=document.createElement('small');note.className='diag-audio-note';
+    if(session.startedAt===diagAudioStartedAt&&asrWorker){b.textContent=diagAudioBlob?'جاهز، دوس تاني لإرسال الملف':'حفظ صوت الجلسة وإرساله';b.addEventListener('click',diagAudioClick);note.textContent='الصوت بيتحفظ لآخر جلسة اتسجلت من الصفحة دي بس.'}
+    else{b.textContent='حفظ صوت الجلسة وإرساله';b.disabled=true;note.textContent='الصوت مش متاح للجلسة دي: بيتحفظ في الذاكرة لآخر جلسة بعد ما توقفها، وبيتمسح لما تقفل الصفحة أو تبدأ جلسة جديدة. سجّل جلسة جديدة وافتح ملخصها بعد الإيقاف.'}
+    hostRow.append(b,note);content.append(hostRow)}
   if(summary.counts.judged){
     const meter=document.createElement('div');meter.className='session-summary-meter';
     const t=document.createElement('div');t.className='t';
@@ -340,10 +344,6 @@ function fillSessionSummary(session){
     content.append(label,chips);
   }
   content.append(sessionSummaryCaveatNode(summary));
-  if(diagEnabled()){const hostRow=document.createElement('div');hostRow.className='diag-audio-row';const b=document.createElement('button');b.type='button';b.className='quiet-link diag-audio';const note=document.createElement('small');note.className='diag-audio-note';
-    if(session.startedAt===diagAudioStartedAt&&asrWorker){b.textContent=diagAudioBlob?'جاهز، دوس تاني لإرسال الملف':'حفظ صوت الجلسة وإرساله';b.addEventListener('click',diagAudioClick);note.textContent='الصوت بيتحفظ لآخر جلسة اتسجلت من الصفحة دي بس.'}
-    else{b.textContent='حفظ صوت الجلسة وإرساله';b.disabled=true;note.textContent='الصوت مش متاح للجلسة دي: بيتحفظ في الذاكرة لآخر جلسة بعد ما توقفها، وبيتمسح لما تقفل الصفحة أو تبدأ جلسة جديدة. سجّل جلسة جديدة وافتح ملخصها بعد الإيقاف.'}
-    hostRow.append(b,note);content.append(hostRow)}
   const uncheckableAyahs=new Map();
   for(const item of session.uncheckableItems||[])for(const a of item.ayahs||[])uncheckableAyahs.set(`${a.surah}:${a.ayah}`,item.reason);
   const uncheckableCounts={audio_expired:0,no_alignment:0};
