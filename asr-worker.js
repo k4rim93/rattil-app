@@ -1,3 +1,4 @@
+import { createAdaptiveVad } from "./vad-core.js";
 import { createSettledWordBridge } from './settled-words.js';
 import { planFinalPass } from './final-pass.js';
 import { downloadModel } from "./model-download.js";
@@ -68,7 +69,8 @@ const postedVerdictAyahs = new Set();
 const postedVerdictWords = new Map();
 const flaggedWords = new Map(); // surah:ayah -> Set(engine word indices)
 let vadSpeech = false, vadRunStart = 0, vadLastSpeech = 0, vadEnergy = 0, vadHopCount = 0;
-const VAD_HOP = 800, VAD_GAP = 0.6 * 16000, VAD_THR = 0.01, VAD_PAD = 0.3 * 16000;
+const VAD_HOP = 800, VAD_GAP = 0.6 * 16000, VAD_THR = 0.01, VAD_PAD = 0.3 * 16000; // VAD_THR: old fixed value, now the adaptive ceiling
+const adaptiveVad = createAdaptiveVad();
 function rescoreReset() { rescoreEpoch++; audioChunks = []; audioTotal = 0; audioDropped = 0; matchLog.length = 0; progressLog.length = 0; postedVerdictAyahs.clear(); postedVerdictWords.clear(); flaggedWords.clear(); vadSpeech = false; vadRunStart = 0; vadLastSpeech = 0; vadEnergy = 0; vadHopCount = 0; scorerAttempts = 0; rescoreUnavailablePosted = false; }
 function audioSlice(from, to) {
   const out = new Float32Array(Math.max(0, to - from));
@@ -84,7 +86,7 @@ function feedVad(chunk) {
   for (let i = 0; i + VAD_HOP <= chunk.length; i += VAD_HOP) {
     let e = 0;
     for (let j = i; j < i + VAD_HOP; j++) e += chunk[j] * chunk[j];
-    const speech = Math.sqrt(e / VAD_HOP) > VAD_THR;
+    const speech = adaptiveVad.update(Math.sqrt(e / VAD_HOP));
     const hopStart = audioTotal - chunk.length + i;
     if (speech) { if (!vadSpeech) { vadSpeech = true; vadRunStart = hopStart; } vadLastSpeech = hopStart + VAD_HOP; }
     else if (vadSpeech && hopStart - vadLastSpeech > VAD_GAP) {
@@ -366,7 +368,7 @@ async function handle(message) {
   if (message.type === "set_mode") { sessionMode = message.mode === "correction" ? "correction" : "tracking"; session?.zipformer?.setMode(sessionMode); return; }
   if (message.type === "correction_action") { session?.zipformer?.correct(message.action); return; }
   if (message.type === "audio" && session) { const began = performance.now(), nowE = Date.now(), q = nowE - (message.mt || message.sentAt || nowE); diag.sample("queue", q); diag.bucket(nowE, "queue", q); feedingLen = message.samples.length;
-    if (!onsetSeen) { let e = 0; for (let i = 0; i < message.samples.length; i++) e += message.samples[i] * message.samples[i]; if (Math.sqrt(e / message.samples.length) > VAD_THR) { onsetSeen = true; diag.mark("onset", { a: audioTotal / 16 }); } }
+    if (!onsetSeen) { let e = 0; for (let i = 0; i < message.samples.length; i++) e += message.samples[i] * message.samples[i]; if (Math.sqrt(e / message.samples.length) > adaptiveVad.threshold()) { onsetSeen = true; diag.mark("onset", { a: audioTotal / 16 }); } }
     await session.feed(message.samples); flushSettledWords(); const feedMs = performance.now() - began; feedingLen = 0; diag.sample("feed", feedMs); diag.sample("samples", message.samples.length); diag.bucket(Date.now(), "feed", feedMs); post("perf", { ms: feedMs, samples: message.samples.length, lagMs: Date.now() - (message.sentAt || Date.now()) });
     audioTotal += message.samples.length; audioChunks.push(message.samples);
     if (audioTotal - audioDropped > 10 * 60 * 16000) { let drop = audioTotal - audioDropped - 10 * 60 * 16000; while (drop > 0 && audioChunks.length) { const c = audioChunks[0]; if (c.length <= drop) { audioChunks.shift(); drop -= c.length; audioDropped += c.length; } else { audioChunks[0] = c.subarray(drop); audioDropped += drop; drop = 0; } } }
