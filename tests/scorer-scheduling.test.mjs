@@ -1,5 +1,6 @@
 import {createSettledWordBridge} from '../settled-words.js';
-import {planFinalPass} from '../final-pass.js';
+import { planFinalPass } from '../final-pass.js';
+import { createAdaptiveVad } from '../vad-core.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -7,7 +8,7 @@ import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../asr-worker.js',import.meta.url),'utf8');
 function harness(factory){
  const events=[];
- const c=vm.createContext({createSettledWordBridge,planFinalPass,console:{warn(){}},Date,Float32Array,Map,Set,Promise,Number,Math,URL,setTimeout,setInterval(){},navigator:{},self:{postMessage:e=>events.push(e)},createRecognitionSession:factory,createDiag:()=>({reset(){},mark(){},sample(){},bucket(){},snapshot(){return {}}})});
+ const c=vm.createContext({createSettledWordBridge, planFinalPass, createAdaptiveVad,console:{warn(){}},Date,Float32Array,Map,Set,Promise,Number,Math,URL,setTimeout,setInterval(){},navigator:{},self:{postMessage:e=>events.push(e)},createRecognitionSession:factory,createDiag:()=>({reset(){},mark(){},sample(){},bucket(){},snapshot(){return {}}})});
  let src=source.replace(/^import .*;\r?\n/gm,'').replace('let appBase = new URL(/* @vite-ignore */ "../", import.meta.url);','let appBase=new URL("https://test.invalid/");');
  vm.runInContext(src+`;globalThis.api={ensureScorer,rescoreReset,queueRescore,handle,setup(){ortRef={};modelBufferRef={};ioRef={};corpusRef={};quranRef={};session={reset(){},stop:async()=>{}}},seed(){audioTotal=16000;audioChunks=[new Float32Array(16000)];matchLog.push({surah:55,ayah:3,at:8000})},chain:()=>rescoreChain,attempts:()=>scorerAttempts,setProgress(rows){matchLog.length=0;progressLog.length=0;progressLog.push(...rows)},setTotal(n){audioTotal=n;audioChunks=[new Float32Array(n)]}};`,c);
  c.api.setup();return {a:c.api,events};
