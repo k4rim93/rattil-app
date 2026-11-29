@@ -27,6 +27,9 @@ const page = await ctx.newPage(); await page.addInitScript(()=>{window.__shared=
 await page.route('**/asr-worker-*.js', r => r.fulfill({ contentType: 'text/javascript', body: MOCK_WORKER }));
 await page.goto('http://127.0.0.1:4182/?diag=1', { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(1500);
 const results=[]; const check=(n,ok,d='')=>{results.push(ok);console.log((ok?'PASS ':'FAIL ')+n+(d?' - '+d:''))};
+check('diag badge visible with build id', /DIAG · \S+/.test(await page.locator('#diagBadge').innerText()));
+await page.click('.tabbar [data-view=settings]');check('settings shows build stamp', (await page.locator('#buildStamp').innerText()).includes('رقم النسخة'), await page.locator('#buildStamp').innerText());
+await page.screenshot({path:'/tmp/diag-stamp.png'});
 await page.click('.tabbar [data-view=practice]'); await page.click('#loadAsr');
 await page.waitForFunction(()=>!document.getElementById('startFollow').disabled,{timeout:15000});
 await page.click('#followFeatureStart'); await page.waitForFunction(()=>!document.getElementById('stopRec').disabled,{timeout:15000}); await page.waitForTimeout(3000);
