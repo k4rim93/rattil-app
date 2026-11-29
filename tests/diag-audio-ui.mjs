@@ -30,7 +30,10 @@ const results=[]; const check=(n,ok,d='')=>{results.push(ok);console.log((ok?'PA
 await page.click('.tabbar [data-view=practice]'); await page.click('#loadAsr');
 await page.waitForFunction(()=>!document.getElementById('startFollow').disabled,{timeout:15000});
 await page.click('#followFeatureStart'); await page.waitForFunction(()=>!document.getElementById('stopRec').disabled,{timeout:15000}); await page.waitForTimeout(3000);
+const pill=await page.evaluate(()=>{const p=document.getElementById('diagRecPill');return p&&!p.hidden?p.textContent:null});check('recording pill visible while capturing', !!pill&&pill.includes('بيتسجّل'), pill);
+await page.screenshot({path:'/tmp/diag-rec.png'});
 await page.click('#stopRec');
+await page.waitForTimeout(500);check('pill hidden after stop', await page.evaluate(()=>document.getElementById('diagRecPill')?.hidden===true));
 await page.waitForFunction(()=>document.getElementById('sessionSummaryDialog')?.open,{timeout:15000});
 await page.waitForFunction(()=>!document.querySelector('#sessionSummaryContent .session-bg-note'),{timeout:15000}); await page.waitForTimeout(600);
 const info=()=>page.evaluate(()=>({h:document.querySelector('.session-summary-headline')?.textContent,red:document.querySelectorAll('#sessionSummaryContent .recitation-history-words .error').length,yellow:document.querySelectorAll('#sessionSummaryContent .recitation-history-words .possible').length,btns:document.querySelectorAll('#sessionSummaryContent .mistake-ok').length}));
