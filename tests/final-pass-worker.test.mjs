@@ -10,10 +10,11 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { createSettledWordBridge } from '../settled-words.js';
 import { planFinalPass } from '../final-pass.js';
+import { createAdaptiveVad } from '../vad-core.js';
 const source = readFileSync(new URL('../asr-worker.js', import.meta.url), 'utf8');
 function harness(factory, verdictList) {
   const events = [];
-  const c = vm.createContext({ createSettledWordBridge, planFinalPass, console: { warn() {} }, Date, Float32Array, Map, Set, Promise, Number, Math, URL, setTimeout, setInterval() {}, navigator: {}, self: { postMessage: e => events.push(e) }, createRecognitionSession: factory, createDiag: () => ({ reset() {}, mark() {}, sample() {}, bucket() {}, snapshot() { return {} } }) });
+  const c = vm.createContext({ createSettledWordBridge, planFinalPass, createAdaptiveVad, console: { warn() {} }, Date, Float32Array, Map, Set, Promise, Number, Math, URL, setTimeout, setInterval() {}, navigator: {}, self: { postMessage: e => events.push(e) }, createRecognitionSession: factory, createDiag: () => ({ reset() {}, mark() {}, sample() {}, bucket() {}, snapshot() { return {} } }) });
   let src = source.replace(/^import .*;\r?\n/gm, '').replace('let appBase = new URL(/* @vite-ignore */ "../", import.meta.url);', 'let appBase=new URL("https://test.invalid/");');
   vm.runInContext(src + `;globalThis.api={rescoreReset,queueRescore,handle,setup(){ortRef={};modelBufferRef={};ioRef={};corpusRef={};quranRef={};session={reset(){},stop:async()=>{}}},seed(dropped){audioTotal=16000;audioChunks=[new Float32Array(16000)];audioDropped=dropped||0;matchLog.push({surah:55,ayah:3,at:8000})},seedProgress(list){for(const p of list)progressLog.push(p)},chain:()=>rescoreChain};`, c);
   c.api.setup(); return { a: c.api, events };
