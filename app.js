@@ -268,8 +268,9 @@ function sessionMistakesNode(summary,withReviewButtons){
     const label=document.createElement('small');label.textContent=`${getSurahName(items[0].surah)} · الآية ${toArabic(items[0].ayah)}`;
     const body=document.createElement('div');body.className='recitation-history-words';
     items.sort((a,b)=>a.index-b.index).forEach(mistake=>{
-      const span=document.createElement('span');span.className='error';span.textContent=`${mistake.text} `;body.append(span);
+      const span=document.createElement('span');span.className=summary.tiers?.byKey?.[`${mistake.surah}:${mistake.ayah}:${mistake.index}`]==='possible'?'possible':'error';span.textContent=`${mistake.text} `;body.append(span);
       const kind=document.createElement('span');kind.className='mistake-kind';kind.textContent=mistakeKindLabel(mistake.kind);body.append(kind);
+      if(withReviewButtons&&summarySession){const ok=document.createElement('button');ok.type='button';ok.className='mistake-ok';ok.textContent='ده كان صح';ok.addEventListener('click',()=>markWordCorrect(summarySession,{...mistake,key:`${mistake.surah}:${mistake.ayah}:${mistake.index}`,tier:summary.tiers?.byKey?.[`${mistake.surah}:${mistake.ayah}:${mistake.index}`]}));body.append(ok)}
     });
     group.append(label,body);
     if(withReviewButtons){const retry=document.createElement('button');retry.type='button';retry.className='quiet-link';retry.textContent='راجع الآية';retry.addEventListener('click',async()=>{showView('quran');try{await ensureRecitationSurah(items[0].surah);const verse=reciteVerseCache.get(items[0].surah)?.find(v=>v.numberInSurah===items[0].ayah);if(verse?.page)setPage(verse.page);else announce('تعذر تحديد الصفحة. افتح الفهرس للمحاولة.')}catch{announce('تعذر تحميل موضع الآية. تحقق من الاتصال.')}});group.append(retry);}
@@ -279,13 +280,28 @@ function sessionMistakesNode(summary,withReviewButtons){
 }
 let summarySession=null,finalCheckPending=false,summaryRefreshTimer=0;
 function scheduleSummaryRefresh(){if(!summarySession)return;clearTimeout(summaryRefreshTimer);summaryRefreshTimer=setTimeout(refreshSessionSummary,300)}
+// Display tiers on the mushaf page: confirmed wrong stays red, possible mistakes show amber, words the reader marked correct fade to normal.
+function paintSummaryTiers(session){
+  try{
+    const summary=buildSessionSummary(session);let changed=false;
+    for(const m of summary.mistakes){const k=`${m.surah}:${m.ayah}:${m.index}`;if(summary.tiers.byKey[k]==='possible'){if(recitationWordStates.get(k)==='error'){recitationWordStates.set(k,'uncertain');changed=true}}}
+    for(const key of (session.userCleared||[])){if(recitationWordStates.get(key)==='error'||recitationWordStates.get(key)==='uncertain'){recitationWordStates.set(key,'revealed');changed=true}}
+    if(changed)drawRecitationQvpPage();
+  }catch{}
+}
+function markWordCorrect(session,mistake){
+  session.userCleared=[...new Set([...(session.userCleared||[]),mistake.key])];
+  try{const log=JSON.parse(readStore('rattil-user-corrections','[]'))||[];log.push({at:Date.now(),key:mistake.key,text:mistake.text,kind:mistake.kind,tier:mistake.tier,verdict:session.verdicts?.[mistake.key]||null});writeStore('rattil-user-corrections',JSON.stringify(log.slice(-500)))}catch{}
+  try{const history=savedRecitationHistory(),i=history.findIndex(item=>item.startedAt===session.startedAt&&item.endedAt===session.endedAt);if(i>=0){history[i]={...history[i],userCleared:session.userCleared};writeStore('rattil-recitation-history',JSON.stringify(history.slice(-30)))}}catch{}
+  paintSummaryTiers(session);refreshSessionSummary();
+}
 function remainingUnclearCount(session){const un=new Set();for(const it of (session.uncheckableItems||[]))for(const a of (it.ayahs||[]))un.add(`${a.surah}:${a.ayah}`);return (session.words||[]).filter(w=>w.status!=='error'&&!w.hinted&&w.status!=='hint').filter(w=>{const v=session.verdicts?.[w.key];return !v||classifyVerdict(v).bucket==='unclear'}).filter(w=>!un.has(`${w.surah}:${w.ayah}`)).length}
-function refreshSessionSummary(){const dialog=document.getElementById('sessionSummaryDialog');if(!dialog?.open||!summarySession)return;fillSessionSummary(summarySession)}
+function refreshSessionSummary(){const dialog=document.getElementById('sessionSummaryDialog');if(!dialog?.open||!summarySession)return;paintSummaryTiers(summarySession);fillSessionSummary(summarySession)}
 function persistFinishedSession(session){
   if(!session||!Number.isFinite(session.startedAt))return;
   const history=savedRecitationHistory(),i=history.findIndex(item=>item.startedAt===session.startedAt&&item.endedAt===session.endedAt);
   if(i<0)return;
-  history[i]={...history[i],verdicts:session.verdicts||null,rescoreStats:session.rescoreStats||null,rescoreUnavailable:session.rescoreUnavailable||undefined,uncheckableItems:session.uncheckableItems||null};
+  history[i]={...history[i],userCleared:session.userCleared||history[i].userCleared||undefined,verdicts:session.verdicts||null,rescoreStats:session.rescoreStats||null,rescoreUnavailable:session.rescoreUnavailable||undefined,uncheckableItems:session.uncheckableItems||null};
   writeStore('rattil-recitation-history',JSON.stringify(history.slice(-30)));
 }
 function fillSessionSummary(session){
@@ -294,7 +310,7 @@ function fillSessionSummary(session){
   const unconfirmed=(session.words||[]).filter(w=>w.status==='uncertain'&&!(w.errorSource));
   const noCheck=summary.rescoreUnavailable||!summary.counts.judged;
   const headline=document.createElement('p');headline.className='session-summary-headline';
-  headline.textContent=summary.counts.wrong?`غلطات: ${toArabic(summary.counts.wrong)}`:(noCheck?'مفيش فحص غلطات للجلسة دي.':'مفيش غلطات.');
+  headline.textContent=summary.tiers.red||summary.tiers.possible?(`غلطات: ${toArabic(summary.tiers.red)}`+(summary.tiers.possible?` · محتملة (أصفر): ${toArabic(summary.tiers.possible)}`:'')):(noCheck?'مفيش فحص غلطات للجلسة دي.':'مفيش غلطات.');
   content.append(headline);
   if(summary.counts.judged){
     const meter=document.createElement('div');meter.className='session-summary-meter';
