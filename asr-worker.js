@@ -69,7 +69,7 @@ const postedVerdictAyahs = new Set();
 const postedVerdictWords = new Map();
 const flaggedWords = new Map(); // surah:ayah -> Set(engine word indices)
 let vadSpeech = false, vadRunStart = 0, vadLastSpeech = 0, vadEnergy = 0, vadHopCount = 0;
-const VAD_HOP = 800, VAD_GAP = 1.5 * 16000, VAD_THR = 0.01, VAD_PAD = 0.3 * 16000; // VAD_THR: old fixed value, now the adaptive ceiling
+const VAD_HOP = 800, VAD_GAP = 1.5 * 16000, VAD_THR = 0.01, VAD_PAD = 1.0 * 16000; // VAD_THR: old fixed value, now the adaptive ceiling
 const adaptiveVad = createAdaptiveVad();
 function rescoreReset() { rescoreEpoch++; audioChunks = []; audioTotal = 0; audioDropped = 0; matchLog.length = 0; progressLog.length = 0; postedVerdictAyahs.clear(); postedVerdictWords.clear(); flaggedWords.clear(); vadSpeech = false; vadRunStart = 0; vadLastSpeech = 0; vadEnergy = 0; vadHopCount = 0; scorerAttempts = 0; rescoreUnavailablePosted = false; }
 function audioSlice(from, to) {
@@ -215,6 +215,7 @@ function rescoreDone(reason, extra = {}) { post("event", { event: { type: "resco
 // fruitless — same segment, same expected passage, same deterministic result
 // — so the loop stops and reports those ayahs as uncheckable instead of
 // retrying forever. FINAL_PASS_HARD_CAP_MS bounds the whole background check.
+const FINAL_PLAN_OPTS = { lead: 2 * 16000 }; // ayah-initial short words begin 1-2.3 s before the tracker confirms the ayah
 const FINAL_PASS_MIN_BUDGET_MS = 25000;
 const FINAL_PASS_MAX_BUDGET_MS = 120000;
 const FINAL_PASS_HARD_CAP_MS = 240000;
@@ -224,9 +225,10 @@ async function finalPass(epoch) {
   const startedAt = Date.now();
   const uncheckable = new Map(); // `${surah}:${ayah}` -> 'audio_expired' | 'no_alignment'
   let round = 0;
+  let lastFinalStats = { planned: 0, coveredAyahs: 0, budgetSkipped: 0, round: 0 };
   while (true) {
     if (epoch !== rescoreEpoch) return;
-    const groups = planFinalPass(progressLog, { ayahs: postedVerdictAyahs, words: postedVerdictWords }, audioTotal);
+    const groups = planFinalPass(progressLog, { ayahs: postedVerdictAyahs, words: postedVerdictWords }, audioTotal, FINAL_PLAN_OPTS);
     if (!groups.length) { if (!round) rescoreDone("final", { planned: 0, coveredAyahs: 0, budgetSkipped: 0, round: 0 }); break; }
     round++;
     const plannedSamples = groups.reduce((total, g) => total + Math.max(0, g.audioTo - g.audioFrom), 0);
@@ -243,7 +245,8 @@ async function finalPass(epoch) {
       const posted = await finalPassGroup(g, epoch);
       if (posted > 0) { covered += posted; }
     }
-    rescoreDone("final", { planned: groups.length, coveredAyahs: covered, budgetSkipped, round });
+    lastFinalStats = { planned: groups.length, coveredAyahs: covered, budgetSkipped, round };
+    rescoreDone("final", lastFinalStats);
     const newWords = verdictWordCount() - wordsBefore;
     if (Date.now() >= startedAt + FINAL_PASS_HARD_CAP_MS) break;
     if (newWords > 0 || budgetSkipped > 0) continue; // progress or untried groups: keep going
@@ -257,6 +260,8 @@ async function finalPass(epoch) {
     }
     break;
   }
+  const ladderSkipped = await ladderStage(epoch, uncheckable, startedAt + FINAL_PASS_HARD_CAP_MS);
+  if (ladderSkipped > 0) rescoreDone("final", { ...lastFinalStats, budgetSkipped: (lastFinalStats.budgetSkipped || 0) + ladderSkipped });
   if (uncheckable.size) {
     const byReason = new Map();
     for (const [key, reason] of uncheckable) {
@@ -266,6 +271,67 @@ async function finalPass(epoch) {
     }
     post("event", { event: { type: "final_check_uncheckable", items: [...byReason.entries()].map(([reason, ayahs]) => ({ reason, ayahs })) } });
   }
+}
+
+
+// Per-ayah retry ladder. The grouped final pass tries each stretch once; an
+// ayah whose words got no verdict (alignment failed, or a word fell outside
+// the aligned span) is retried alone with a window widened by LADDER_RUNGS
+// seconds each side. Only words that have no verdict yet are posted, so an
+// earlier verdict is never changed. A time budget bounds the whole stage; any
+// ayah it cannot reach stays unassessed (no verdict, no colour).
+const LADDER_RUNGS = [2, 4, 6];
+const LADDER_MAX_AYAH_SAMPLES = 40 * 16000;
+const LADDER_MIN_BUDGET_MS = 25000, LADDER_MAX_BUDGET_MS = 120000;
+async function ladderScore(surah, ayah, from, to, epoch, deadline) {
+  await ensureScorer();
+  if (epoch !== rescoreEpoch || !scorer) return 0;
+  const a = Math.max(0, Math.round(from)), b = Math.min(audioTotal, Math.round(to));
+  if (b <= audioDropped || b <= a) return 0;
+  scorer.zipformer?.reset();
+  scorer.zipformer?.setExpected({ surah, ayah, ayahEnd: ayah });
+  const slice = audioSlice(a, b);
+  if (!slice.length) return 0;
+  diag.mark("ladder_start", { surah, ayah, samples: slice.length });
+  for (let i = 0; i < slice.length; i += RESCORE_SLICE) { await scorer.feed(slice.subarray(i, Math.min(slice.length, i + RESCORE_SLICE))); await yieldToQueue(); if (epoch !== rescoreEpoch || Date.now() > deadline) return 0; }
+  diag.mark("ladder_end");
+  const vs = (scorer.zipformer?.engine?.tracer?.verdicts?.(true) || []).filter(v => v.surah === surah && v.ayah === ayah);
+  const have = postedVerdictWords.get(surah + ":" + ayah);
+  const fresh = have ? vs.filter(v => !have.has(v.word)) : vs;
+  return fresh.length ? postVerdicts(fresh) : 0;
+}
+// Returns the number of ayahs the budget left unattempted.
+async function ladderStage(epoch, uncheckable, hardDeadline) {
+  const st = new Map();
+  for (const p of progressLog) {
+    const surah = Number(p?.surah), ayah = Number(p?.ayah), at = Number(p?.at), w = Number(p?.w);
+    if (!Number.isInteger(surah) || !Number.isInteger(ayah) || !Number.isFinite(at)) continue;
+    const key = surah + ":" + ayah;
+    let c = st.get(key);
+    if (!c) { c = { key, surah, ayah, first: at, last: at, mw: -1 }; st.set(key, c); }
+    if (at < c.first) c.first = at;
+    if (at > c.last) c.last = at;
+    if (Number.isFinite(w) && w > c.mw) c.mw = Math.trunc(w);
+  }
+  const incomplete = c => (postedVerdictWords.get(c.key)?.size || 0) < c.mw + 1;
+  const todo = [...st.values()].filter(c => incomplete(c) && c.last - c.first <= LADDER_MAX_AYAH_SAMPLES && c.last + 1 > audioDropped);
+  if (!todo.length) return 0;
+  const first = todo.reduce((t, c) => t + (c.last - c.first) + 2 * (LADDER_RUNGS[0] + 0.25) * 16000, 0);
+  const budget = Math.min(LADDER_MAX_BUDGET_MS, Math.max(LADDER_MIN_BUDGET_MS, Math.round(2.5 * first / 16)));
+  const deadline = Math.min(Date.now() + budget, hardDeadline);
+  let skipped = 0;
+  for (const c of todo) {
+    if (epoch !== rescoreEpoch) return skipped;
+    if (Date.now() > deadline) { skipped++; uncheckable.delete(c.key); continue; }
+    for (const r of LADDER_RUNGS) {
+      if (epoch !== rescoreEpoch) return skipped;
+      if (Date.now() > deadline) { if (incomplete(c)) { skipped++; uncheckable.delete(c.key); } break; }
+      try { await ladderScore(c.surah, c.ayah, c.first - r * 16000, c.last + (r + 0.5) * 16000, epoch, deadline); } catch (error) { console.warn("ladder failed", error); }
+      if (!incomplete(c)) break;
+    }
+    if ((postedVerdictWords.get(c.key)?.size || 0) >= c.mw + 1) uncheckable.delete(c.key);
+  }
+  return skipped;
 }
 
 // Score one planned group; returns the number of ayahs that got verdicts.
@@ -381,7 +447,7 @@ async function handle(message) {
     // posts update the open summary; final_check_done closes the loop. Same
     // pass, same verdicts, same honest counts — only the ordering changed.
     const stopEpoch = rescoreEpoch;
-    const plannedGroups = planFinalPass(progressLog, { ayahs: postedVerdictAyahs, words: postedVerdictWords }, audioTotal).length;
+    const plannedGroups = planFinalPass(progressLog, { ayahs: postedVerdictAyahs, words: postedVerdictWords }, audioTotal, FINAL_PLAN_OPTS).length;
     post("final_check_started", { planned: plannedGroups });
     post("diag", { log: diag.snapshot() });
     post("stopped");
@@ -400,7 +466,7 @@ async function handle(message) {
     // (budget cut). planFinalPass skips everything already covered, so this
     // continues exactly where the previous pass stopped. Scheduling only.
     const e = rescoreEpoch;
-    const planned = planFinalPass(progressLog, { ayahs: postedVerdictAyahs, words: postedVerdictWords }, audioTotal).length;
+    const planned = planFinalPass(progressLog, { ayahs: postedVerdictAyahs, words: postedVerdictWords }, audioTotal, FINAL_PLAN_OPTS).length;
     post("final_check_started", { planned });
     rescoreChain = rescoreChain.then(() => finalPass(e)).catch(() => {});
     await rescoreChain;
