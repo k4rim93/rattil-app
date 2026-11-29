@@ -972,6 +972,13 @@ renderRecitationHistory();renderProgress();renderMistakesLog();
 // With ?diag=1 the panel also exports the last saved session's counters, so
 // diagnosing a finished session never requires recording a new one.
 try{renderDiagPanel()}catch{}
+// Build stamp (settings) and diag badge, so a phone's build and diag state are visible at a glance.
+try{
+  const buildSha=typeof __BUILD_SHA__!=='undefined'?__BUILD_SHA__:'local';
+  const note=document.getElementById('refreshAppStatus');
+  if(note){const stamp=document.createElement('p');stamp.id='buildStamp';stamp.className=note.className;stamp.textContent='رقم النسخة: '+buildSha+(diagEnabled()?' · وضع التشخيص شغال':'');note.after(stamp)}
+  if(diagEnabled()){const badge=document.createElement('div');badge.id='diagBadge';badge.textContent='DIAG · '+buildSha;badge.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 4px);z-index:9998;padding:2px 8px;border-radius:8px;background:#222c;color:#e8c968;font:600 10px system-ui;pointer-events:none;direction:ltr';document.body.append(badge)}
+}catch{}
 
 window.addEventListener('pagehide',()=>{if(liveAudioContext)pauseLiveRecording('pagehide')});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(liveAudioContext)pauseLiveRecording('hidden');return}if(recitationPaused)showPausedAffordance();else requestWakeLock()});
