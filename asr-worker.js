@@ -69,7 +69,7 @@ const postedVerdictAyahs = new Set();
 const postedVerdictWords = new Map();
 const flaggedWords = new Map(); // surah:ayah -> Set(engine word indices)
 let vadSpeech = false, vadRunStart = 0, vadLastSpeech = 0, vadEnergy = 0, vadHopCount = 0;
-const VAD_HOP = 800, VAD_GAP = 0.6 * 16000, VAD_THR = 0.01, VAD_PAD = 0.3 * 16000; // VAD_THR: old fixed value, now the adaptive ceiling
+const VAD_HOP = 800, VAD_GAP = 1.5 * 16000, VAD_THR = 0.01, VAD_PAD = 0.3 * 16000; // VAD_THR: old fixed value, now the adaptive ceiling
 const adaptiveVad = createAdaptiveVad();
 function rescoreReset() { rescoreEpoch++; audioChunks = []; audioTotal = 0; audioDropped = 0; matchLog.length = 0; progressLog.length = 0; postedVerdictAyahs.clear(); postedVerdictWords.clear(); flaggedWords.clear(); vadSpeech = false; vadRunStart = 0; vadLastSpeech = 0; vadEnergy = 0; vadHopCount = 0; scorerAttempts = 0; rescoreUnavailablePosted = false; }
 function audioSlice(from, to) {
