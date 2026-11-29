@@ -44,5 +44,11 @@ await page.evaluate(s=>document.querySelector(s).click(),sel); await page.waitFo
 const sh=await page.evaluate(()=>window.__shared);
 check('second tap opens share sheet with wav', Array.isArray(sh)&&sh[0]?.startsWith('rattil-session.wav'), JSON.stringify(sh));
 check('no page errors', errors.length===0, errors.join('|'));
+await page.evaluate(()=>{const h=JSON.parse(localStorage.getItem('rattil-recitation-history')||'[]');h[0].startedAt=1;localStorage.setItem('rattil-recitation-history',JSON.stringify(h))});
+await page.reload({waitUntil:'domcontentloaded'});await page.waitForTimeout(1500);
+await page.click('.tabbar [data-view=practice]');
+const row=page.locator('.recitation-history-entry summary').first();await row.click();await page.locator('.recitation-history-entry button:has-text("عرض ملخص الجلسة")').first().click();await page.waitForTimeout(800);
+check('history summary shows disabled button with explanation', await page.locator(sel).isDisabled() && (await page.locator('.diag-audio-note').innerText()).includes('مش متاح'));
+await page.screenshot({path:'/tmp/diag-hist.png'});
 await browser.close(); server.close();
 console.log(results.filter(Boolean).length+'/'+results.length); if(results.includes(false)) process.exitCode=1;
