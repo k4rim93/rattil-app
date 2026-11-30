@@ -112,12 +112,16 @@ export function buildSessionSummary(session) {
   const words = Array.isArray(session?.words) ? session.words : [];
   const verdicts = session?.verdicts && typeof session.verdicts === 'object' ? session.verdicts : {};
   const counts = { touched: words.length, correct: 0, hinted: 0, wrong: 0, unsure: 0, unreviewed: 0, judged: 0 };
+  const tiers = { red: 0, possible: 0, userCleared: 0, byKey: {} };
+  const cleared = new Set(Array.isArray(session?.userCleared) ? session.userCleared : []);
   const mistakes = [];
   for (const word of words) {
     const verdict = verdicts[word.key] || null;
     const cls = classifyVerdict(verdict);
     if (verdict && cls.bucket !== 'unclear') counts.judged++;
-    if (word.status === 'error') {
+    if (word.status === 'error' && cleared.has(word.key)) {
+      tiers.userCleared++;
+    } else if (word.status === 'error') {
       if (verdict && cls.bucket !== 'wrong') {
         counts.unsure++;
       } else if (!verdict && word.errorSource === 'correction') {
@@ -127,9 +131,15 @@ export function buildSessionSummary(session) {
         counts.unsure++;
       } else {
         counts.wrong++;
+        const kind = cls.bucket === 'wrong' ? cls.kind : null;
+        // Display tier only: an omission is inferred from absence and is the flag most exposed
+        // to alignment errors, so it shows as a possible (yellow) mistake. The verdict is unchanged.
+        const tier = kind === 'omission' || kind === null ? 'possible' : 'wrong';
+        if (tier === 'wrong') tiers.red++; else tiers.possible++;
+        tiers.byKey[`${word.surah}:${word.ayah}:${word.index}`] = tier;
         mistakes.push({
           surah: word.surah, ayah: word.ayah, index: word.index, text: word.text,
-          kind: cls.bucket === 'wrong' ? cls.kind : null,
+          kind,
         });
       }
     } else if (word.hinted || word.status === 'hint') {
@@ -145,6 +155,7 @@ export function buildSessionSummary(session) {
   mistakes.sort((a, b) => (a.surah - b.surah) || (a.ayah - b.ayah) || (a.index - b.index));
   return {
     counts,
+    tiers,
     mistakes,
     rescoreUnavailable: Boolean(session?.rescoreUnavailable),
     savedVerdicts: session?.verdicts != null && typeof session.verdicts === 'object',

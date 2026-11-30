@@ -71,6 +71,7 @@ let appUpdating=false,recitationStarting=false;
 let recitationStopping=false,micLevel=0,micLevelFrame=0;
 let asrWorker=null,asrReady=false,reciteCatalog=[],reciteVerseCache=new Map(),activeReciteSurah=0,activeReciteMode='follow',reciteRange={from:1,to:10},liveAudioContext=null,liveMediaStream=null,liveSource=null,liveProcessor=null,liveSamples=new Float32Array(0),liveSampleCount=0,liveCurrentVerse=null,pendingWordProgress=[],pendingRecitationMisses=new Set(),rescoreUnavailable=false,recitationLastConfirmedIndex=-1,recitationWordStates=new Map(),recitationWordExpiry=new Map(),recitationTokenMaps=new Map(),currentRecitationSession=null,recitationSessionCancelled=false,recitationRequest=0,pendingReciteSurah=0,pendingReciteLoad=null,recitationSvgPage=0,recitationPreview=false,recitationSvgRequest=0,recitationQvpPage=null,recitationQvpGeometry=null,recitationQvpWordData=null,recitationRenderRequest=0,recitationRenderTimer=null,recitationActiveWordKey='',recitationTrackingKey='';
 let heardTranscript='',heardBackfillDone=false,heardBackfillTarget=null;
+let recitationPaused=false,recitationPauseReason='',wakeLockSentinel=null;
 function showEngineSetup(message='نزّل محرك التسميع المجاني مرة واحدة للبدء.'){document.getElementById('engineSetupPanel').hidden=false;document.getElementById('loadAsr').scrollIntoView({behavior:'smooth',block:'center'});announce(message);}
 document.getElementById('followFeatureStart').addEventListener('click',()=>{if(!asrReady){showEngineSetup(readStore('rattil-asr-installed')==='true'?'المحرك المحفوظ قيد التجهيز. انتظر لحظات.':'نزّل محرك التسميع المجاني مرة واحدة للبدء.');return;}document.getElementById('startFollow').click()});
 document.getElementById('reviewFeatureStart').addEventListener('click',()=>{if(!asrReady){showEngineSetup(readStore('rattil-asr-installed')==='true'?'المحرك المحفوظ قيد التجهيز. انتظر لحظات.':'نزّل محرك التسميع المجاني مرة واحدة للبدء.');return;}loadRecitationCatalog();const dialog=document.getElementById('recitationSetupDialog');if(!dialog.open)dialog.showModal();});
@@ -107,7 +108,8 @@ function drawRecitationQvpPageNow(){
  // its marker as the reading-position cue. Preview mode draws markers in the base layer.
  if(!recitationPreview){const markerKeys=[...drawnAyahs];if(recitationTrackingKey){const trackedKey=recitationTrackingKey.split(':').slice(0,2).join(':');if(!drawnAyahs.has(trackedKey))markerKeys.push(trackedKey)}if(markerKeys.length)recitationQvpPage.drawAyahMarkers(ctx,markerKeys,{...fit,ink:'#c7a34c'})}
  for(const [key,status]of recitationWordStates){if(status==='correct'&&recitationWordExpiry.get(key)<=now){recitationWordStates.set(key,'revealed');recitationWordExpiry.delete(key)}}
- if(recitationTrackingKey){const[trackSurah,trackAyah,trackIndex]=recitationTrackingKey.split(':').map(Number);let tracked=false;recitationQvpGeometry.words.forEach((word,printedIndex)=>{if(tracked||word.surah!==trackSurah||word.ayah!==trackAyah)return;const mapping=getRecitationTokenMap(word.surah,word.ayah);for(const [apiIndex,printedWord]of mapping){if(apiIndex!==trackIndex||printedWord!==word.word)continue;recitationQvpPage.drawWords(ctx,[printedIndex],{...fit,ink:pal.cursor});const [x0,y0,x1,y1]=word.box;ctx.save();ctx.setTransform(fit.scale,0,0,fit.scale,fit.x,fit.y);ctx.strokeStyle=pal.cursor;ctx.lineWidth=2.5;ctx.setLineDash([7,5]);ctx.beginPath();ctx.moveTo(x0-2,y1+4);ctx.lineTo(x1+2,y1+4);ctx.stroke();ctx.restore();tracked=true;break}})}
+ if(recitationTrackingKey){const[trackSurah,trackAyah,trackIndex]=recitationTrackingKey.split(':').map(Number);let tracked=false;recitationQvpGeometry.words.forEach((word,printedIndex)=>{if(tracked||word.surah!==trackSurah||word.ayah!==trackAyah)return;const mapping=getRecitationTokenMap(word.surah,word.ayah);for(const [apiIndex,printedWord]of mapping){if(apiIndex!==trackIndex||printedWord!==word.word)continue;{const [gx0,gy0,gx1,gy1]=word.box;ctx.save();ctx.setTransform(fit.scale,0,0,fit.scale,fit.x,fit.y);const gcx=(gx0+gx1)/2,gcy=(gy0+gy1)/2,grr=Math.max(gx1-gx0,gy1-gy0)*0.95,glow=ctx.createRadialGradient(gcx,gcy,2,gcx,gcy,grr);glow.addColorStop(0,dark?'rgba(247,220,142,.38)':'rgba(212,175,55,.30)');glow.addColorStop(1,'rgba(247,220,142,0)');ctx.fillStyle=glow;ctx.fillRect(gx0-18,gy0-14,(gx1-gx0)+36,(gy1-gy0)+28);ctx.restore()}
+ recitationQvpPage.drawWords(ctx,[printedIndex],{...fit,ink:pal.cursor});const [x0,y0,x1,y1]=word.box;ctx.save();ctx.setTransform(fit.scale,0,0,fit.scale,fit.x,fit.y);ctx.strokeStyle=pal.cursor;ctx.lineWidth=2.5;ctx.setLineDash([7,5]);ctx.beginPath();ctx.moveTo(x0-2,y1+4);ctx.lineTo(x1+2,y1+4);ctx.stroke();ctx.restore();tracked=true;break}})}
 }
 async function showRecitationPage(pageNumber,{reveal=[]}={}){const host=document.getElementById('liveRecitationText');pageNumber=Math.max(1,Math.min(604,Number(pageNumber)||1));if(recitationSvgPage===pageNumber&&host.querySelector('.recitation-qvp-canvas')){drawRecitationQvpPage();if(!document.querySelector('.recitation-mushaf-paper.awaiting-match')){document.getElementById('recitationSurahMeta').textContent=`صفحة ${toArabic(pageNumber)} · الآيات مرقّمة والكلمات تظهر مع القراءة`}return}const current=++recitationSvgRequest;recitationSvgPage=pageNumber;host.innerHTML='<p class="quran-loading">جارٍ تجهيز صفحة المصحف…</p>';document.getElementById('recitationReader').hidden=!document.body.classList.contains('recitation-session-active');diag.mark('page_load_start',{page:pageNumber});try{const data=await loadQvpPage(pageNumber);diag.mark('page_loaded',{page:pageNumber});if(current!==recitationSvgRequest)return;recitationQvpPage=data.page;recitationQvpGeometry=data.geometry;recitationQvpWordData=data.wordData;recitationTokenMaps.clear();host.replaceChildren();const canvas=document.createElement('canvas');canvas.className='recitation-qvp-canvas';canvas.setAttribute('role','img');canvas.setAttribute('aria-label','صفحة المصحف '+toArabic(pageNumber)+'؛ الكلمات تظهر مع التلاوة');host.append(canvas);drawRecitationQvpPage();document.getElementById('recitationPageNumber').textContent=`صفحة ${toArabic(pageNumber)}`;document.getElementById('recitationSurahMeta').textContent=`صفحة ${toArabic(pageNumber)} · الآيات مرقّمة والكلمات تظهر مع القراءة`;document.getElementById('recitationWaiting').hidden=!document.querySelector('.recitation-mushaf-paper.awaiting-match')&&true;if(recitationRenderTimer)clearTimeout(recitationRenderTimer);recitationRenderTimer=setTimeout(drawRecitationQvpPage,850)}catch{if(current!==recitationSvgRequest)return;host.innerHTML='<p class="recitation-empty">تعذّر تحميل صفحة المصحف. تحقق من الاتصال وحاول مرة أخرى.</p>'}}
 async function revealRecitedAyah(surah,ayah){
@@ -126,7 +128,11 @@ async function openRecitationSurah(number,range=null){
 async function ensureRecitationSurah(number){if(reciteVerseCache.has(Number(number)))return;if(pendingReciteSurah===number&&pendingReciteLoad)return pendingReciteLoad;pendingReciteSurah=number;pendingReciteLoad=(async()=>{const result=await getQuranJson(`${quranApi}/surah/${number}/quran-uthmani`);reciteVerseCache.set(Number(number),result.data.ayahs);activeReciteSurah=Number(number)})();try{await pendingReciteLoad}finally{pendingReciteSurah=0;pendingReciteLoad=null}}
 function handleWordVerdicts(message){
   const surah=Number(message.surah),ayah=Number(message.ayah),verse=reciteVerseCache.get(surah)?.find(item=>item.numberInSurah===ayah),engineMap=engineTokenMap(String(verse?.text||'').split(/\s+/).filter(Boolean));
-  if(currentRecitationSession){if(!currentRecitationSession.verdicts)currentRecitationSession.verdicts={};for(const wv of message.words||[]){const index=engineMap[Number(wv.w)];if(!Number.isInteger(index))continue;currentRecitationSession.verdicts[`${surah}:${ayah}:${index}`]={state:wv.state,gop:wv.gop,gopNone:wv.gopNone,repGain:wv.repGain,vowelErrors:wv.vowelErrors};const prior=currentRecitationSession.words.find(item=>item.key===`${surah}:${ayah}:${index}`);if(prior?.errorSource==='rescore'&&wv.state==='ok'&&!isFlagged(wv))saveRecitationWord(surah,ayah,index,'correct','correct',850,true,'verified-rescore');}}
+  // Late verdicts from the background final check still land on the session
+  // shown in the open summary, so the honest count updates live.
+  const verdictSession=currentRecitationSession||summarySession;
+  if(verdictSession){if(!verdictSession.verdicts)verdictSession.verdicts={};for(const wv of message.words||[]){const index=engineMap[Number(wv.w)];if(!Number.isInteger(index))continue;verdictSession.verdicts[`${surah}:${ayah}:${index}`]={state:wv.state,gop:wv.gop,gopNone:wv.gopNone,repGain:wv.repGain,vowelErrors:wv.vowelErrors};const prior=verdictSession.words.find(item=>item.key===`${surah}:${ayah}:${index}`);if(prior?.errorSource==='rescore'&&wv.state==='ok'&&!isFlagged(wv))saveRecitationWord(surah,ayah,index,'correct','correct',850,true,'verified-rescore');}}
+  if(!currentRecitationSession&&summarySession)scheduleSummaryRefresh();
 }
 function saveRecitationWord(surah,ayah,index,status,displayStatus=status,transientMs=0,redraw=true,errorSource){
   const verse=reciteVerseCache.get(Number(surah))?.find(item=>item.numberInSurah===Number(ayah)),text=String(verse?.text||'').split(/\s+/).filter(Boolean)[index]||'';if(!text)return;
@@ -186,12 +192,22 @@ function applyRecognizedWords(message){
   if(active>=0){const printedWord=mapRecitationToken(surah,ayah,active),exists=recitationQvpGeometry?.words.some(word=>word.surah===surah&&word.ayah===ayah&&word.word===printedWord);if(!exists&&recitationSvgPage<604)loadQvpPage(recitationSvgPage+1).then(next=>{if(next.geometry.words.some(word=>word.surah===surah&&word.ayah===ayah&&word.word===printedWord))showRecitationPage(recitationSvgPage+1)}).catch(()=>{});recitationActiveWordKey=`${surah}:${ayah}:${active}`}
 }
 
-function diagStart(){diag.reset();diagWorkerLog=null;wpPendingAt=0;diagWpRecvAt=0;diagWpKey='';diagLastChunk=0;const c=liveAudioContext;diag.mark('ctx',{sampleRate:c.sampleRate,baseLatency:c.baseLatency,state:c.state,ua:navigator.userAgent});clearInterval(diagHb);let last=Date.now();diagHb=setInterval(()=>{const n=Date.now(),late=Math.max(0,n-last-100);last=n;diag.sample('loop',late);diag.bucket(n,'loop',late)},100)}
-function diagChunk(at){const n=Date.now();if(!diagLastChunk)diag.mark('chunk_first',{at});else{const gap=n-diagLastChunk;diag.sample('gap',gap);if(gap>250)diag.mark('chunk_gap',{gap})}diagLastChunk=n;diag.sample('deliver',n-at);diag.bucket(n,'deliver',n-at)}
+function diagStart(){diagSamples=0;diag.reset();diagWorkerLog=null;wpPendingAt=0;diagWpRecvAt=0;diagWpKey='';diagLastChunk=0;const c=liveAudioContext;diag.mark('ctx',{sampleRate:c.sampleRate,baseLatency:c.baseLatency,state:c.state,ua:navigator.userAgent});clearInterval(diagHb);let last=Date.now();diagHb=setInterval(()=>{const n=Date.now(),late=Math.max(0,n-last-100);last=n;diag.sample('loop',late);diag.bucket(n,'loop',late)},100)}
+let diagSamples=0;
+function diagRecPill(show){if(!diagEnabled())return;let p=document.getElementById('diagRecPill');if(!p){p=document.createElement('div');p.id='diagRecPill';p.setAttribute('role','status');p.style.cssText='position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:50%;transform:translateX(-50%);z-index:9999;padding:6px 14px;border-radius:999px;background:#7a1f1f;color:#fff;font:600 13px system-ui;direction:rtl;pointer-events:none;white-space:nowrap';document.body.append(p)}p.hidden=!show;if(show)p.textContent='● بيتسجّل الصوت · '+toArabic(Math.floor(diagSamples/16000))+' ث'}
+function diagChunk(at,chunk){if(chunk&&chunk.length){diagSamples+=chunk.length;diagRecPill(true)}const n=Date.now();if(!diagLastChunk)diag.mark('chunk_first',{at});else{const gap=n-diagLastChunk;diag.sample('gap',gap);if(gap>250)diag.mark('chunk_gap',{gap})}diagLastChunk=n;diag.sample('deliver',n-at);diag.bucket(n,'deliver',n-at)}
 function diagRecv(m){const e=m.event||{},now=Date.now();if(m.wt)diag.sample('transport',now-m.wt);if(e.type==='word_progress'){const key=e.ayah+':'+(e.matched_indices||[]).length+':'+e.word_index;if(key!==diagWpKey){diagWpKey=key;diagWpRecvAt=now;diag.mark('ev_recv',{type:'word_progress',wt:m.wt||now,a:m.a})}}else if(e.type==='verse_match'){diagWpRecvAt=(pendingWordProgress[0]&&pendingWordProgress[0].at)||now;diag.mark('ev_recv',{type:'verse_match',wt:m.wt||now,a:m.a})}}
 function diagEnabled(){try{if(new URLSearchParams(location.search).get('diag')==='1')localStorage.setItem('rattil-diag','1');return localStorage.getItem('rattil-diag')==='1'}catch{return false}}
 function renderDiagPanel(){if(!diagEnabled())return;const host=document.getElementById('diagPanel');if(!host)return;const diagSession=currentRecitationSession||savedRecitationHistory().at(-1)||null;const diagSaved=diagSession?{unavailable:!!diagSession.rescoreUnavailable,stats:diagSession.rescoreStats||null,unreviewed:buildSessionSummary(diagSession).counts.unreviewed,unreviewedWords:unreviewedWordKeys(diagSession)}:null;const report=buildDiagReport(diag.snapshot(),diagWorkerLog,diagSaved);host.hidden=false;document.getElementById('diagText').textContent=renderDiagLines(report).join('\n');document.getElementById('diagJson').value=JSON.stringify(report);window.__rattilDiag=report;window.__rattilDiagRaw={main:diag.snapshot(),worker:diagWorkerLog}}
-document.getElementById('diagAudio')?.addEventListener('click',()=>{const btn=document.getElementById('diagAudio');if(!asrWorker){btn.textContent='المحرك مش شغال';return}btn.textContent='بجهّز الصوت…';asrWorker.postMessage({type:'get_audio'})});
+let diagAudioBlob=null,diagAudioStartedAt=0;
+function setDiagAudioBtns(t){document.querySelectorAll('.diag-audio').forEach(b=>{b.textContent=t})}
+async function diagAudioClick(){
+  if(!diagAudioBlob){if(!asrWorker){setDiagAudioBtns('المحرك مش شغال');return}setDiagAudioBtns('بجهّز الصوت…');asrWorker.postMessage({type:'get_audio'});return}
+  const blob=diagAudioBlob,file=new File([blob],'rattil-session.wav',{type:'audio/wav'});
+  try{if(navigator.canShare?.({files:[file]})){await navigator.share({files:[file],title:'تسجيل رتّل'});setDiagAudioBtns('تم الإرسال');return}throw 0}catch(e){if(e&&e.name==='AbortError'){setDiagAudioBtns('اتلغى، دوس تاني لو عايز');return}}
+  try{window.open(URL.createObjectURL(blob),'_blank');setDiagAudioBtns('اتفتح في تاب جديد: دوس مطوّلًا أو زر المشاركة')}catch{setDiagAudioBtns('ما قدرتش أشارك الملف')}
+}
+document.getElementById('diagAudio')?.addEventListener('click',diagAudioClick);
 document.getElementById('diagCopy')?.addEventListener('click',async()=>{const ta=document.getElementById('diagJson'),btn=document.getElementById('diagCopy');try{await navigator.clipboard.writeText(ta.value);btn.textContent='تم النسخ'}catch{ta.hidden=false;ta.select();btn.textContent='حدّد النص وانسخه'}});
 function showPerfSummary(){
  const summary=latencyStats.summary();if(!summary)return;
@@ -262,8 +278,9 @@ function sessionMistakesNode(summary,withReviewButtons){
     const label=document.createElement('small');label.textContent=`${getSurahName(items[0].surah)} · الآية ${toArabic(items[0].ayah)}`;
     const body=document.createElement('div');body.className='recitation-history-words';
     items.sort((a,b)=>a.index-b.index).forEach(mistake=>{
-      const span=document.createElement('span');span.className='error';span.textContent=`${mistake.text} `;body.append(span);
+      const span=document.createElement('span');span.className=summary.tiers?.byKey?.[`${mistake.surah}:${mistake.ayah}:${mistake.index}`]==='possible'?'possible':'error';span.textContent=`${mistake.text} `;body.append(span);
       const kind=document.createElement('span');kind.className='mistake-kind';kind.textContent=mistakeKindLabel(mistake.kind);body.append(kind);
+      if(withReviewButtons&&summarySession){const ok=document.createElement('button');ok.type='button';ok.className='mistake-ok';ok.textContent='ده كان صح';ok.addEventListener('click',()=>markWordCorrect(summarySession,{...mistake,key:`${mistake.surah}:${mistake.ayah}:${mistake.index}`,tier:summary.tiers?.byKey?.[`${mistake.surah}:${mistake.ayah}:${mistake.index}`]}));body.append(ok)}
     });
     group.append(label,body);
     if(withReviewButtons){const retry=document.createElement('button');retry.type='button';retry.className='quiet-link';retry.textContent='راجع الآية';retry.addEventListener('click',async()=>{showView('quran');try{await ensureRecitationSurah(items[0].surah);const verse=reciteVerseCache.get(items[0].surah)?.find(v=>v.numberInSurah===items[0].ayah);if(verse?.page)setPage(verse.page);else announce('تعذر تحديد الصفحة. افتح الفهرس للمحاولة.')}catch{announce('تعذر تحميل موضع الآية. تحقق من الاتصال.')}});group.append(retry);}
@@ -271,19 +288,140 @@ function sessionMistakesNode(summary,withReviewButtons){
   });
   return host;
 }
+let summarySession=null,finalCheckPending=false,summaryRefreshTimer=0;
+function scheduleSummaryRefresh(){if(!summarySession)return;clearTimeout(summaryRefreshTimer);summaryRefreshTimer=setTimeout(refreshSessionSummary,300)}
+// Display tiers on the mushaf page: confirmed wrong stays red, possible mistakes show amber, words the reader marked correct fade to normal.
+function paintSummaryTiers(session){
+  try{
+    const summary=buildSessionSummary(session);let changed=false;
+    for(const m of summary.mistakes){const k=`${m.surah}:${m.ayah}:${m.index}`;if(summary.tiers.byKey[k]==='possible'){if(recitationWordStates.get(k)==='error'){recitationWordStates.set(k,'uncertain');changed=true}}}
+    for(const key of (session.userCleared||[])){if(recitationWordStates.get(key)==='error'||recitationWordStates.get(key)==='uncertain'){recitationWordStates.set(key,'revealed');changed=true}}
+    if(changed)drawRecitationQvpPage();
+  }catch{}
+}
+function markWordCorrect(session,mistake){
+  session.userCleared=[...new Set([...(session.userCleared||[]),mistake.key])];
+  try{const log=JSON.parse(readStore('rattil-user-corrections','[]'))||[];log.push({at:Date.now(),key:mistake.key,text:mistake.text,kind:mistake.kind,tier:mistake.tier,verdict:session.verdicts?.[mistake.key]||null});writeStore('rattil-user-corrections',JSON.stringify(log.slice(-500)))}catch{}
+  try{const history=savedRecitationHistory(),i=history.findIndex(item=>item.startedAt===session.startedAt&&item.endedAt===session.endedAt);if(i>=0){history[i]={...history[i],userCleared:session.userCleared};writeStore('rattil-recitation-history',JSON.stringify(history.slice(-30)))}}catch{}
+  paintSummaryTiers(session);refreshSessionSummary();
+}
+function remainingUnclearCount(session){const un=new Set();for(const it of (session.uncheckableItems||[]))for(const a of (it.ayahs||[]))un.add(`${a.surah}:${a.ayah}`);return (session.words||[]).filter(w=>w.status!=='error'&&!w.hinted&&w.status!=='hint').filter(w=>{const v=session.verdicts?.[w.key];return !v||classifyVerdict(v).bucket==='unclear'}).filter(w=>!un.has(`${w.surah}:${w.ayah}`)).length}
+function refreshSessionSummary(){const dialog=document.getElementById('sessionSummaryDialog');if(!dialog?.open||!summarySession)return;paintSummaryTiers(summarySession);fillSessionSummary(summarySession)}
+function persistFinishedSession(session){
+  if(!session||!Number.isFinite(session.startedAt))return;
+  const history=savedRecitationHistory(),i=history.findIndex(item=>item.startedAt===session.startedAt&&item.endedAt===session.endedAt);
+  if(i<0)return;
+  history[i]={...history[i],userCleared:session.userCleared||history[i].userCleared||undefined,verdicts:session.verdicts||null,rescoreStats:session.rescoreStats||null,rescoreUnavailable:session.rescoreUnavailable||undefined,uncheckableItems:session.uncheckableItems||null};
+  writeStore('rattil-recitation-history',JSON.stringify(history.slice(-30)));
+}
+function fillSessionSummary(session){
+  const content=document.getElementById('sessionSummaryContent');if(!content)return;
+  const summary=buildSessionSummary(session);content.replaceChildren();
+  const unconfirmed=(session.words||[]).filter(w=>w.status==='uncertain'&&!(w.errorSource));
+  const noCheck=summary.rescoreUnavailable||!summary.counts.judged;
+  const headline=document.createElement('p');headline.className='session-summary-headline';
+  headline.textContent=summary.tiers.red||summary.tiers.possible?(`غلطات: ${toArabic(summary.tiers.red)}`+(summary.tiers.possible?` · محتملة (أصفر): ${toArabic(summary.tiers.possible)}`:'')):(noCheck?'مفيش فحص غلطات للجلسة دي.':'مفيش غلطات.');
+  content.append(headline);
+  if(diagEnabled()){const hostRow=document.createElement('div');hostRow.className='diag-audio-row';const b=document.createElement('button');b.type='button';b.className='quiet-link diag-audio';const note=document.createElement('small');note.className='diag-audio-note';
+    if(session.startedAt===diagAudioStartedAt&&asrWorker){b.textContent=diagAudioBlob?'جاهز، دوس تاني لإرسال الملف':'حفظ صوت الجلسة وإرساله';b.addEventListener('click',diagAudioClick);note.textContent='الصوت بيتحفظ لآخر جلسة اتسجلت من الصفحة دي بس.'}
+    else{b.textContent='حفظ صوت الجلسة وإرساله';b.disabled=true;note.textContent='الصوت مش متاح للجلسة دي: بيتحفظ في الذاكرة لآخر جلسة بعد ما توقفها، وبيتمسح لما تقفل الصفحة أو تبدأ جلسة جديدة. سجّل جلسة جديدة وافتح ملخصها بعد الإيقاف.'}
+    hostRow.append(b,note);content.append(hostRow)}
+  if(summary.counts.judged){
+    const meter=document.createElement('div');meter.className='session-summary-meter';
+    const t=document.createElement('div');t.className='t';
+    const left=document.createElement('span');left.textContent='الفحص الصوتي';
+    const right=document.createElement('span');right.textContent=`${toArabic(summary.counts.judged)} من ${toArabic(summary.counts.touched)} كلمة`;
+    t.append(left,right);
+    const bar=document.createElement('div');bar.className='bar';const fill=document.createElement('b');
+    fill.style.width=Math.round(100*summary.counts.judged/Math.max(1,summary.counts.touched))+'%';
+    bar.append(fill);meter.append(t,bar);content.append(meter);
+  }
+  content.append(sessionMistakesNode(summary,true));
+  if(unconfirmed.length){
+    const label=document.createElement('p');label.className='session-summary-note';label.textContent='راجع الكلمات دي بصوتك:';
+    const chips=document.createElement('div');chips.className='session-summary-chips';
+    unconfirmed.slice(0,12).forEach(word=>{const chip=document.createElement('button');chip.type='button';chip.textContent=word.text;chip.addEventListener('click',()=>openReviewForAyah(word.surah,word.ayah));chips.append(chip)});
+    content.append(label,chips);
+  }
+  content.append(sessionSummaryCaveatNode(summary));
+  const uncheckableAyahs=new Map();
+  for(const item of session.uncheckableItems||[])for(const a of item.ayahs||[])uncheckableAyahs.set(`${a.surah}:${a.ayah}`,item.reason);
+  const uncheckableCounts={audio_expired:0,no_alignment:0};
+  for(const w of session.words||[]){
+    if(w.status==='error'||w.hinted||w.status==='hint')continue;
+    if(session.verdicts?.[w.key])continue;
+    const reason=uncheckableAyahs.get(`${w.surah}:${w.ayah}`);
+    if(reason)uncheckableCounts[reason]=(uncheckableCounts[reason]||0)+1;
+  }
+  if(uncheckableCounts.no_alignment){const note=document.createElement('p');note.className='session-summary-note';note.textContent=`${toArabic(uncheckableCounts.no_alignment)} كلمة المحرك مش قادر يحدد مكانها في التسجيل، فمش هتتفحص صوتيًا — راجعها بصوتك.`;content.append(note);}
+  if(uncheckableCounts.audio_expired){const note=document.createElement('p');note.className='session-summary-note';note.textContent=`${toArabic(uncheckableCounts.audio_expired)} كلمة صوتها اتمسح من الذاكرة المؤقتة (بيتم الاحتفاظ بآخر ١٠ دقايق من الجلسة)، فمش هتتفحص صوتيًا.`;content.append(note);}
+  const actions=document.createElement('div');actions.className='session-summary-actions';
+  if(finalCheckPending){
+    const note=document.createElement('p');note.className='session-bg-note';
+    const spin=document.createElement('span');spin.className='spin';
+    note.append(spin,document.createTextNode(' بنفحص الكلمات المتبقية في الخلفية… النتيجة هتتحدث هنا لوحدها'));
+    actions.append(note);
+  }else{
+    const remaining=(session.words||[]).filter(w=>w.status!=='error'&&!w.hinted&&w.status!=='hint').filter(w=>{const verdict=session.verdicts?.[w.key];return !verdict||classifyVerdict(verdict).bucket==='unclear'}).filter(w=>!uncheckableAyahs.has(`${w.surah}:${w.ayah}`)).length;
+    if(remaining>0&&session.checkStuck!=null&&remaining>=session.checkStuck){
+      const note=document.createElement('p');note.className='session-summary-note';note.textContent=`جرّبنا نفحص ${toArabic(remaining)} كلمة تاني ومفيش جديد: المحرك مش قادر يحكم عليها بوضوح من الصوت. راجعها بصوتك، ومتتحسبش خطأ.`;actions.append(note);
+    }else if(remaining>0&&asrWorker&&asrReady){
+      const more=document.createElement('button');more.type='button';more.className='gold-button';
+      more.textContent=`أكمل فحص الكلمات المتبقية (${toArabic(remaining)})`;
+      more.addEventListener('click',()=>{session.checkMoreBefore=remaining;finalCheckPending=true;asrWorker.postMessage({type:'check_more'});refreshSessionSummary()});
+      actions.append(more);
+    }
+  }
+  content.append(actions);
+}
 function openSessionSummary(session){
   const dialog=document.getElementById('sessionSummaryDialog'),content=document.getElementById('sessionSummaryContent');
   if(!dialog||!content)return;
-  const summary=buildSessionSummary(session);content.replaceChildren();
-  const headline=document.createElement('p');headline.className='session-summary-headline';
-  const unconfirmed=(session.words||[]).filter(w=>w.status==='uncertain'&&!(w.errorSource));
-  const noCheck=summary.rescoreUnavailable||!summary.counts.judged;
-  headline.textContent=summary.counts.wrong?`غلطات: ${toArabic(summary.counts.wrong)}`:(noCheck?'مفيش فحص غلطات للجلسة دي.':'مفيش غلطات.');
-  const nodes=[headline,sessionMistakesNode(summary,true)];
-  if(unconfirmed.length){const review=document.createElement('p');review.className='session-summary-note';review.textContent=`راجع: ${unconfirmed.slice(0,12).map(w=>w.text).join('، ')}${unconfirmed.length>12?'…':''}`;nodes.push(review);}
-  content.append(...nodes);
+  summarySession=session;
+  fillSessionSummary(session);
   content.onclick=event=>{if(event.target?.classList?.contains('quiet-link'))dialog.close()};
   if(typeof dialog.showModal==='function')dialog.showModal();else dialog.setAttribute('open','');
+  maybeCelebrate(session);
+}
+function isCleanSession(session){
+  const summary=buildSessionSummary(session);
+  const unconfirmed=(session?.words||[]).filter(w=>w.status==='uncertain'&&!w.errorSource);
+  return summary.counts.touched>0&&!summary.rescoreUnavailable&&summary.counts.wrong===0&&summary.counts.unsure===0&&summary.counts.unreviewed===0&&unconfirmed.length===0;
+}
+function cleanSessionStreak(session){
+  const history=savedRecitationHistory().slice().reverse();let streak=0;
+  for(const item of history){if(isCleanSession(item))streak++;else break;}
+  return streak;
+}
+function maybeCelebrate(session){
+  if(!session||finalCheckPending||!isCleanSession(session))return;
+  if(Date.now()-Number(session.endedAt||0)>120000)return;
+  const summaryDialog=document.getElementById('sessionSummaryDialog'),dialog=document.getElementById('celebrationDialog');
+  if(!dialog||dialog.open||summarySession!==session||!summaryDialog?.open)return;
+  const summary=buildSessionSummary(session),streak=cleanSessionStreak(session);
+  document.getElementById('celebrationText').textContent=`تلاوة نضيفة: ${toArabic(summary.counts.judged)} كلمة اتفحصت صوتيًا وكلها صح ✦`;
+  const streakEl=document.getElementById('celebrationStreak');
+  streakEl.hidden=streak<2;streakEl.textContent=streak>=2?`${toArabic(streak)} جلسات نضيفة متتالية ✦`:'';
+  const shareBtn=document.getElementById('celebrationShare');shareBtn.textContent='شارك النتيجة';
+  shareBtn.onclick=async()=>{
+    const text=`خلصت تسميع ${toArabic(summary.counts.judged)} كلمة من غير ولا غلطة على رتّل ✦`,url='https://k4rim93.github.io/rattil-app/';
+    try{if(navigator.share){await navigator.share({title:'رتّل',text,url});shareBtn.textContent='اتشاركت ✦';return}throw 0}
+    catch{try{await navigator.clipboard.writeText(text+' '+url);shareBtn.textContent='اتنسخت — الصقها في أي مكان'}catch{shareBtn.textContent='المشاركة مش متاحة من المتصفح ده'}}
+  };
+  summaryDialog.close();
+  if(typeof dialog.showModal==='function')dialog.showModal();else dialog.setAttribute('open','');
+}
+async function openReviewForAyah(surah,ayah){
+  surah=Number(surah);ayah=Number(ayah);if(!Number.isInteger(surah)||!Number.isInteger(ayah))return;
+  document.getElementById('sessionSummaryDialog')?.close?.();
+  document.querySelector('.tabbar [data-view=practice]')?.click();
+  await ensureReciteCatalog();
+  try{await ensureRecitationSurah(surah)}catch{}
+  const select=document.getElementById('reviewSurah');if(select)select.value=String(surah);
+  document.getElementById('reviewFrom').value=String(ayah);document.getElementById('reviewTo').value=String(ayah);
+  if(!asrReady){document.getElementById('loadAsr')?.click();const st=document.getElementById('reviewSetupStatus');if(st)st.textContent='المحرك بيجهز… اضغط ابدأ لما يخلص.';return}
+  enterRecitationSessionView();
+  startSelectedReview();
 }
 function renderMistakesLog(){
   const panel=document.getElementById('mistakesPanel'),list=document.getElementById('mistakesList');
@@ -308,22 +446,146 @@ async function startSelectedReview(){const number=Number(document.getElementById
 document.getElementById('loadAsr').addEventListener('click',loadAsr);
 document.getElementById('startFollow').addEventListener('click',async()=>{activeReciteMode='follow';setAwaitingMatch(true);{const pr=document.getElementById('perfReadout');if(pr)pr.hidden=true;const ar=document.getElementById('asrResult');if(ar)ar.textContent='التعرف على الآية والكلمات تقريبي وقد يخطئ.'}activeReciteSurah=0;recitationPreview=false;document.getElementById('toggleReciteText').textContent='معاينة';document.getElementById('toggleReciteText').setAttribute('aria-pressed','false');if(asrWorker){asrWorker.postMessage({type:'set_mode',mode:'tracking'});asrWorker.postMessage({type:'set_expected',passage:null});}document.getElementById('recitationSurahName').textContent='اتبع قراءتك';const pageTask=showRecitationPage(Number(readStore('rattil-page','42'))||42,{reveal:[]});document.getElementById('recitationSurahMeta').textContent='الآيات مخفية · ستظهر مع تقدّم قراءتك';document.getElementById('recitationStartLabel').textContent='ابدأ من أي مكان';const recordingTask=startLiveRecording();await Promise.all([pageTask,recordingTask]);});
 document.getElementById('startReview').addEventListener('click',startSelectedReview);
-document.getElementById('startRec').addEventListener('click',()=>activeReciteMode==='review'?startSelectedReview():startLiveRecording());
+document.getElementById('startRec').addEventListener('click',()=>recitationPaused?resumePausedRecording():(activeReciteMode==='review'?startSelectedReview():startLiveRecording()));
 document.getElementById('stopRec').addEventListener('click',stopLiveRecording);
 function enterRecitationSessionView(){recitationSessionCancelled=false;document.getElementById('recitationSetupDialog').close();document.body.classList.add('recitation-session-active');document.getElementById('startFollow').disabled=true;document.getElementById('startReview').disabled=true;document.getElementById('recitationReader').hidden=false;document.querySelector('.recitation-controls').hidden=false;document.getElementById('recitationWaiting').hidden=false;window.scrollTo({top:0,behavior:'instant'});}
 document.getElementById('startFollow').addEventListener('click',enterRecitationSessionView,{capture:true});
 document.getElementById('startReview').addEventListener('click',event=>{const from=Number(document.getElementById('reviewFrom').value),to=Number(document.getElementById('reviewTo').value),entry=reciteCatalog.find(item=>item.number===Number(document.getElementById('reviewSurah').value));if(entry&&Number.isInteger(from)&&Number.isInteger(to)&&from>=1&&to>=from&&to<=entry.numberOfAyahs)enterRecitationSessionView();},{capture:true});
-document.getElementById('exitRecitation').addEventListener('click',async()=>{recitationSessionCancelled=true;if(liveAudioContext)await stopLiveRecording();document.body.classList.remove('recitation-session-active','recitation-session-paused');document.getElementById('recitationReader').hidden=true;document.querySelector('.recitation-controls').hidden=true;document.getElementById('startFollow').disabled=!asrReady;document.getElementById('startReview').disabled=!asrReady;});
+document.getElementById('exitRecitation').addEventListener('click',async()=>{recitationSessionCancelled=true;if(liveAudioContext||recitationPaused)await stopLiveRecording();releaseWakeLock();recitationPaused=false;document.body.classList.remove('recitation-session-active','recitation-session-paused');document.getElementById('recitationReader').hidden=true;document.querySelector('.recitation-controls').hidden=true;document.getElementById('startFollow').disabled=!asrReady;document.getElementById('startReview').disabled=!asrReady;});
 document.getElementById('toggleReciteText').addEventListener('click',event=>{recitationPreview=!recitationPreview;if(recitationPreview&&currentRecitationSession)currentRecitationSession.previews=(currentRecitationSession.previews||0)+1;const button=event.currentTarget;button.textContent=recitationPreview?'إخفاء':'معاينة';button.setAttribute('aria-pressed',String(recitationPreview));drawRecitationQvpPage();document.getElementById('recitationWaiting').hidden=recitationPreview||Boolean(liveCurrentVerse);});
 window.addEventListener('resize',drawRecitationQvpPage,{passive:true});
 document.querySelectorAll('[data-correction-action]').forEach(button=>button.addEventListener('click',()=>{if(asrWorker)asrWorker.postMessage({type:'correction_action',action:button.dataset.correctionAction});}));
 function stopAsrWorker(){if(asrWorker){asrWorker.terminate();asrWorker=null;}asrReady=false;}
-async function loadAsr(){const button=document.getElementById('loadAsr');button.disabled=true;asrStatus('بدء محرك التسميع…');try{stopAsrWorker();asrWorker=new Worker(new URL('./asr-worker.js',import.meta.url),{type:'module'});asrWorker.onmessage=async event=>{const message=event.data||{};if(message.type==='loading_status')asrStatus(message.message);else if(message.type==='loading')asrStatus('تم حفظ '+(message.percent||0)+'٪ من النموذج. لو قفلت، التحميل هيكمل من آخر جزء محفوظ.');else if(message.type==='ready'){asrReady=true;writeStore('rattil-asr-installed','true');document.getElementById('engineSetupPanel').hidden=true;updatePracticeSummary();button.textContent='المحرك جاهز';button.disabled=true;asrStatus('المحرك جاهز ومحفوظ على هذا الجهاز.');document.getElementById('startFollow').disabled=false;document.getElementById('startReview').disabled=false;document.getElementById('startRec').disabled=activeReciteMode==='review'&&!activeReciteSurah;}else if(message.type==='error'){asrReady=false;if(liveAudioContext)stopLiveRecording();writeStore('rattil-asr-installed','false');document.getElementById('engineSetupPanel').hidden=false;asrStatus('تعذر تشغيل محرك التسميع: '+message.message);button.textContent='استكمال';button.disabled=false;}else if(message.type==='perf')latencyStats.worker(message);else if(message.type==='event'){try{diagRecv(message)}catch{}try{handleRecitationEvent(message.event)}finally{diagWpRecvAt=0}}else if(message.type==='diag')diagWorkerLog=message.log;else if(message.type==='audio_export'){const btn=document.getElementById('diagAudio'),blob=message.blob;if(!blob||!blob.size){if(btn)btn.textContent='مفيش صوت محفوظ';return}const file=new File([blob],'rattil-last-session.wav',{type:'audio/wav'});try{if(navigator.canShare?.({files:[file]})){await navigator.share({files:[file],title:'تسجيل رتّل'});if(btn)btn.textContent='تم'}else throw 0}catch{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rattil-last-session.wav';document.body.append(a);a.click();a.remove();if(btn)btn.textContent='نزّلت الملف'}}else if(message.type==='stopped'){await Promise.all([...settledUiTasks]);recitationStopping=false;recitationTrackingKey='';showPerfSummary();try{renderDiagPanel()}catch{}document.getElementById('startFollow').disabled=!asrReady;document.getElementById('startReview').disabled=!asrReady;document.getElementById('reciteLiveIndicator').textContent='تم حفظ الجلسة على جهازك';settleActiveRecitationWord();if(liveCurrentVerse)sweepBlankWords(liveCurrentVerse.surah,liveCurrentVerse.ayah,Math.max(-1,recitationLastConfirmedIndex));const {session:finishedSession,saved}=finalizeRecitationSession();document.getElementById('reciteLiveIndicator').textContent=saved?'تم حفظ الجلسة على جهازك':'تعذر حفظ الجلسة على الجهاز';if(finishedSession&&finishedSession.words.length)openSessionSummary(finishedSession);if(document.body.classList.contains('recitation-session-paused'))document.getElementById('startRec').disabled=!asrReady}};asrWorker.onerror=()=>{asrReady=false;if(liveAudioContext)stopLiveRecording();writeStore('rattil-asr-installed','false');document.getElementById('engineSetupPanel').hidden=false;asrStatus('توقف المحرك. حاول مرة أخرى؛ الأجزاء المحفوظة لن تُحذف.');button.disabled=false;};asrWorker.postMessage({type:'init',baseUrl:document.baseURI,config:{searchMinChars:8,searchEveryChars:6,searchEveryFrames:12}});}catch(error){document.getElementById('engineSetupPanel').hidden=false;asrStatus('تعذر بدء المحرك: '+(error.message||error));button.disabled=false;}}
+async function loadAsr(){const button=document.getElementById('loadAsr');button.disabled=true;asrStatus('بدء محرك التسميع…');try{stopAsrWorker();asrWorker=new Worker(new URL('./asr-worker.js',import.meta.url),{type:'module'});asrWorker.onmessage=async event=>{const message=event.data||{};if(message.type==='loading_status')asrStatus(message.message);else if(message.type==='loading')asrStatus('تم حفظ '+(message.percent||0)+'٪ من النموذج. لو قفلت، التحميل هيكمل من آخر جزء محفوظ.');else if(message.type==='ready'){asrReady=true;writeStore('rattil-asr-installed','true');document.getElementById('engineSetupPanel').hidden=true;updatePracticeSummary();button.textContent='المحرك جاهز';button.disabled=true;asrStatus('المحرك جاهز ومحفوظ على هذا الجهاز.');document.getElementById('startFollow').disabled=false;document.getElementById('startReview').disabled=false;document.getElementById('startRec').disabled=activeReciteMode==='review'&&!activeReciteSurah;}else if(message.type==='error'){asrReady=false;if(liveAudioContext)stopLiveRecording();writeStore('rattil-asr-installed','false');document.getElementById('engineSetupPanel').hidden=false;asrStatus('تعذر تشغيل محرك التسميع: '+message.message);button.textContent='استكمال';button.disabled=false;}else if(message.type==='perf')latencyStats.worker(message);else if(message.type==='event'){try{diagRecv(message)}catch{}try{handleRecitationEvent(message.event)}finally{diagWpRecvAt=0}}else if(message.type==='diag')diagWorkerLog=message.log;else if(message.type==='audio_export'){const blob=message.blob;if(!blob||!blob.size){setDiagAudioBtns('مفيش صوت محفوظ');return}diagAudioBlob=blob;setDiagAudioBtns('جاهز ('+toArabic(Math.round((blob.size-44)/32000))+' ث)، دوس تاني لإرسال الملف')}else if(message.type==='stopped'){await Promise.all([...settledUiTasks]);recitationStopping=false;recitationTrackingKey='';showPerfSummary();try{renderDiagPanel()}catch{}document.getElementById('startFollow').disabled=!asrReady||finalCheckPending;document.getElementById('startReview').disabled=!asrReady||finalCheckPending;document.getElementById('reciteLiveIndicator').textContent=finalCheckPending?'اتحفظت الجلسة… بنكمل فحص الكلمات في الخلفية':'تم حفظ الجلسة على جهازك';settleActiveRecitationWord();if(liveCurrentVerse)sweepBlankWords(liveCurrentVerse.surah,liveCurrentVerse.ayah,Math.max(-1,recitationLastConfirmedIndex));const {session:finishedSession,saved}=finalizeRecitationSession();if(!finalCheckPending)document.getElementById('reciteLiveIndicator').textContent=saved?'تم حفظ الجلسة على جهازك':'تعذر حفظ الجلسة على الجهاز';if(finishedSession&&finishedSession.words.length)openSessionSummary(finishedSession);if(document.body.classList.contains('recitation-session-paused'))document.getElementById('startRec').disabled=!asrReady||finalCheckPending}else if(message.type==='final_check_started'){finalCheckPending=Number(message.planned)>0;if(document.body.classList.contains('recitation-session-paused')){document.getElementById('startRec').disabled=true;document.getElementById('startFollow').disabled=true;document.getElementById('startReview').disabled=true}scheduleSummaryRefresh()}else if(message.type==='final_check_done'){finalCheckPending=false;try{if(summarySession&&summarySession.checkMoreBefore!=null){const left=remainingUnclearCount(summarySession);if(left>=summarySession.checkMoreBefore)summarySession.checkStuck=summarySession.checkMoreBefore;summarySession.checkMoreBefore=null}}catch{}persistFinishedSession(summarySession);renderRecitationHistory();renderMistakesLog();if(asrReady){document.getElementById('startFollow').disabled=false;document.getElementById('startReview').disabled=false;if(document.body.classList.contains('recitation-session-paused'))document.getElementById('startRec').disabled=false}if(document.getElementById('reciteLiveIndicator').textContent.includes('بنكمل فحص'))document.getElementById('reciteLiveIndicator').textContent='تم حفظ الجلسة على جهازك';refreshSessionSummary();maybeCelebrate(summarySession)}};asrWorker.onerror=()=>{asrReady=false;if(liveAudioContext)stopLiveRecording();writeStore('rattil-asr-installed','false');document.getElementById('engineSetupPanel').hidden=false;asrStatus('توقف المحرك. حاول مرة أخرى؛ الأجزاء المحفوظة لن تُحذف.');button.disabled=false;};asrWorker.postMessage({type:'init',baseUrl:document.baseURI,config:{searchMinChars:8,searchEveryChars:6,searchEveryFrames:12}});}catch(error){document.getElementById('engineSetupPanel').hidden=false;asrStatus('تعذر بدء المحرك: '+(error.message||error));button.disabled=false;}}
 async function clearAsrCache(){if(liveAudioContext){asrStatus('أوقف التسميع أولًا قبل حذف المحرك.');return;}stopAsrWorker();writeStore('rattil-asr-installed','false');document.getElementById('engineSetupPanel').hidden=false;try{const request=indexedDB.open('rattil-zipformer-assets',1),db=await new Promise((resolve,reject)=>{request.onupgradeneeded=()=>request.result.createObjectStore('assets');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});await new Promise((resolve,reject)=>{const tx=db.transaction('assets','readwrite');tx.objectStore('assets').clear();tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close();document.getElementById('loadAsr').textContent='تحميل المحرك';document.getElementById('loadAsr').disabled=false;document.getElementById('startFollow').disabled=true;document.getElementById('startReview').disabled=true;asrStatus('حُذف محرك التسميع من هذا الجهاز.');}catch(error){asrStatus('تعذر حذف الملفات المحفوظة: '+error.message);}}
 document.getElementById('clearAsrCache').addEventListener('click',clearAsrCache);
 function sendAudioChunk(samples,sentAt=Date.now(),owned=false){if(!asrWorker||!asrReady||!samples.length)return;const copy=owned?samples:samples.slice();asrWorker.postMessage({type:'audio',samples:copy,sentAt,mt:Date.now()},[copy.buffer]);}
-async function startLiveRecording(){if(appUpdating){asrStatus("انتظر اكتمال تحديث النسخة.");return}if(recitationStopping||recitationStarting)return;if(!asrReady||!asrWorker){asrStatus('حمّل محرك التسميع أولًا.');return;}if(!navigator.mediaDevices?.getUserMedia||(!window.AudioContext&&!window.webkitAudioContext)){asrStatus('الميكروفون غير متاح في هذا المتصفح. افتح رتل عبر Safari على HTTPS.');return;}recitationSessionCancelled=false;if(liveAudioContext)return;const continuing=document.body.classList.contains('recitation-session-paused');try{recitationStarting=true;const mediaStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false}});if(recitationSessionCancelled){mediaStream.getTracks().forEach(track=>track.stop());recitationStarting=false;return;}liveMediaStream=mediaStream;const AudioContextClass=window.AudioContext||window.webkitAudioContext;liveAudioContext=new AudioContextClass({latencyHint:'interactive'});await liveAudioContext.resume();if(recitationSessionCancelled||!liveAudioContext){mediaStream.getTracks().forEach(track=>track.stop());recitationStarting=false;return;}liveSource=liveAudioContext.createMediaStreamSource(liveMediaStream);liveSamples=new Float32Array(0);liveSampleCount=0;settledUiEpoch++;latencyStats.start(activeReciteMode);try{diagStart()}catch{}if(!continuing){clearProvisionalSpeech();setAwaitingMatch(activeReciteMode!=='review');liveCurrentVerse=null;pendingWordProgress=[];pendingRecitationMisses.clear();recitationLastConfirmedIndex=-1;recitationWordStates.clear();recitationWordExpiry.clear();recitationTrackingKey='';recitationTokenMaps.clear();heardTranscript='';heardBackfillDone=false;heardBackfillTarget=null}currentRecitationSession={startedAt:Date.now(),mode:activeReciteMode,range:activeReciteMode==='review'?{surah:activeReciteSurah,...reciteRange}:null,words:[],verdicts:{}};document.getElementById('reciteCorrectionPanel').hidden=true;asrWorker.postMessage({type:'reset'});asrWorker.postMessage({type:'set_mode',mode:activeReciteMode==='review'?'correction':'tracking'});if(activeReciteMode==='review')asrWorker.postMessage({type:'set_expected',passage:{surah:activeReciteSurah,ayah:reciteRange.from,ayahEnd:reciteRange.to}});else asrWorker.postMessage({type:'set_expected',passage:null});const captureContext=liveAudioContext,captureSource=liveSource;const capture=await startCapture(captureContext,captureSource,(chunk,at)=>{if(recitationSessionCancelled||captureContext!==liveAudioContext)return;latencyStats.chunk();try{diagChunk(at)}catch{}sendAudioChunk(chunk,at,true)},level=>{if(recitationSessionCancelled||captureContext!==liveAudioContext)return;micLevel=level;diag.bucket(Date.now(),'lvl',level);if(!micLevelFrame)micLevelFrame=requestAnimationFrame(()=>{micLevelFrame=0;document.documentElement.style.setProperty('--mic-level',String(Math.min(1,micLevel*9)))})});if(recitationSessionCancelled||captureContext!==liveAudioContext){capture.stop();recitationStarting=false;return;}liveProcessor=capture;recitationStarting=false;diag.mark('capture_connected',{kind:capture.kind});document.body.classList.remove('recitation-session-paused');document.getElementById('recitationStartLabel').textContent='ابدأ من أي مكان';document.getElementById('startRec').disabled=true;document.getElementById('startFollow').disabled=true;document.getElementById('startReview').disabled=true;document.getElementById('stopRec').disabled=false;document.getElementById('reciteLiveIndicator').textContent='يستمع الآن';asrStatus('التسميع يعمل محليًا على جهازك.');}catch(error){recitationStarting=false;asrStatus('تعذر فتح الميكروفون: '+(error.message||'تحقق من إذن الميكروفون.'));await stopLiveRecording();}}
-async function stopLiveRecording(){if(recitationStopping)return;recitationStopping=Boolean(asrWorker&&asrReady);recitationSessionCancelled=true;clearInterval(diagHb);diagHb=0;if(liveProcessor){try{liveProcessor.stop()}catch{}}if(liveSource){try{liveSource.disconnect()}catch{}}if(liveSampleCount)sendAudioChunk(liveSamples.subarray(0,liveSampleCount));liveSamples=new Float32Array(0);liveSampleCount=0;liveMediaStream?.getTracks().forEach(track=>track.stop());if(liveAudioContext){try{await liveAudioContext.close()}catch{}}liveProcessor=liveSource=liveMediaStream=liveAudioContext=null;document.body.classList.add('recitation-session-paused');document.getElementById('startRec').disabled=true;document.getElementById('startFollow').disabled=recitationStopping||!asrReady;document.getElementById('startReview').disabled=recitationStopping||!asrReady;document.getElementById('stopRec').disabled=true;document.getElementById('recitationStartLabel').textContent='استأنف التسميع';document.getElementById('reciteLiveIndicator').textContent='متوقف';document.getElementById('asrResult').textContent='التسميع متوقف. المصحف ونتيجة قراءتك ما زالا ظاهرين.'+(rescoreUnavailable?' تعذّر تمييز الكلمات الخاطئة بالأحمر في هذه الجلسة.':'');document.getElementById('reciteLiveIndicator').textContent='جارٍ حفظ النتيجة…';if(asrWorker&&asrReady)asrWorker.postMessage({type:'stop'});else{const {session:finishedSession}=finalizeRecitationSession();if(finishedSession&&finishedSession.words.length)openSessionSummary(finishedSession);document.getElementById('startRec').disabled=!asrReady;}asrStatus('أُوقف الميكروفون؛ يمكنك مراجعة الصفحة أو استئناف التسميع.');}
+async function startLiveRecording(){if(appUpdating){asrStatus("انتظر اكتمال تحديث النسخة.");return}if(recitationStopping||recitationStarting)return;if(!asrReady||!asrWorker){asrStatus('حمّل محرك التسميع أولًا.');return;}if(!navigator.mediaDevices?.getUserMedia||(!window.AudioContext&&!window.webkitAudioContext)){asrStatus('الميكروفون غير متاح في هذا المتصفح. افتح رتل عبر Safari على HTTPS.');return;}recitationSessionCancelled=false;if(liveAudioContext)return;const continuing=document.body.classList.contains('recitation-session-paused');try{recitationStarting=true;const mediaStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false}});if(recitationSessionCancelled){mediaStream.getTracks().forEach(track=>track.stop());recitationStarting=false;return;}liveMediaStream=mediaStream;try{guardMicEnd(mediaStream)}catch{}const AudioContextClass=window.AudioContext||window.webkitAudioContext;liveAudioContext=new AudioContextClass({latencyHint:'interactive'});await liveAudioContext.resume();if(recitationSessionCancelled||!liveAudioContext){mediaStream.getTracks().forEach(track=>track.stop());recitationStarting=false;return;}liveSource=liveAudioContext.createMediaStreamSource(liveMediaStream);liveSamples=new Float32Array(0);liveSampleCount=0;settledUiEpoch++;latencyStats.start(activeReciteMode);try{diagStart()}catch{}if(!continuing){clearProvisionalSpeech();setAwaitingMatch(activeReciteMode!=='review');liveCurrentVerse=null;pendingWordProgress=[];pendingRecitationMisses.clear();recitationLastConfirmedIndex=-1;recitationWordStates.clear();recitationWordExpiry.clear();recitationTrackingKey='';recitationTokenMaps.clear();heardTranscript='';heardBackfillDone=false;heardBackfillTarget=null}diagAudioBlob=null;currentRecitationSession={startedAt:(diagAudioStartedAt=Date.now()),mode:activeReciteMode,range:activeReciteMode==='review'?{surah:activeReciteSurah,...reciteRange}:null,words:[],verdicts:{}};document.getElementById('reciteCorrectionPanel').hidden=true;asrWorker.postMessage({type:'reset'});asrWorker.postMessage({type:'set_mode',mode:activeReciteMode==='review'?'correction':'tracking'});if(activeReciteMode==='review')asrWorker.postMessage({type:'set_expected',passage:{surah:activeReciteSurah,ayah:reciteRange.from,ayahEnd:reciteRange.to}});else asrWorker.postMessage({type:'set_expected',passage:null});const captureContext=liveAudioContext,captureSource=liveSource;const capture=await startCapture(captureContext,captureSource,(chunk,at)=>{if(recitationSessionCancelled||captureContext!==liveAudioContext)return;latencyStats.chunk();try{diagChunk(at,chunk)}catch{}sendAudioChunk(chunk,at,true)},level=>{if(recitationSessionCancelled||captureContext!==liveAudioContext)return;micLevel=level;diag.bucket(Date.now(),'lvl',level);if(!micLevelFrame)micLevelFrame=requestAnimationFrame(()=>{micLevelFrame=0;document.documentElement.style.setProperty('--mic-level',String(Math.min(1,micLevel*9)));updateReciteWave(micLevel)})});if(recitationSessionCancelled||captureContext!==liveAudioContext){capture.stop();recitationStarting=false;return;}liveProcessor=capture;recitationStarting=false;recitationPaused=false;recitationPauseReason='';diag.mark('capture_connected',{kind:capture.kind});document.body.classList.remove('recitation-session-paused');try{setResumeButtonWide(false);restoreReciteWave();requestWakeLock()}catch{}document.getElementById('recitationStartLabel').textContent='ابدأ من أي مكان';document.getElementById('startRec').disabled=true;document.getElementById('startFollow').disabled=true;document.getElementById('startReview').disabled=true;document.getElementById('stopRec').disabled=false;document.getElementById('reciteLiveIndicator').textContent='يستمع الآن';asrStatus('التسميع يعمل محليًا على جهازك.');}catch(error){recitationStarting=false;asrStatus('تعذر فتح الميكروفون: '+(error.message||'تحقق من إذن الميكروفون.'));await stopLiveRecording();}}
+const reciteWaveLevels=new Array(12).fill(0);
+function updateReciteWave(level){
+  const el=document.getElementById('reciteWave');if(!el)return;
+  const active=document.body.classList.contains('recitation-session-active')&&!document.body.classList.contains('recitation-session-paused')&&!recitationSessionCancelled;
+  el.hidden=!active;if(!active)return;
+  reciteWaveLevels.shift();reciteWaveLevels.push(Math.min(1,Math.max(0,Number(level)||0)*9));
+  const bars=el.querySelectorAll('.bars i');
+  bars.forEach((bar,i)=>{const v=reciteWaveLevels[i];bar.style.height=(6+v*44)+'px';bar.style.opacity=v>0.03?'1':'0.3'});
+}
+async function stopLiveRecording(){if(recitationStopping)return;recitationStopping=Boolean(asrWorker&&asrReady);recitationSessionCancelled=true;recitationPaused=false;recitationPauseReason='';try{releaseWakeLock()}catch{}clearInterval(diagHb);diagHb=0;try{diagRecPill(false)}catch{}if(liveProcessor){try{liveProcessor.stop()}catch{}}if(liveSource){try{liveSource.disconnect()}catch{}}if(liveSampleCount)sendAudioChunk(liveSamples.subarray(0,liveSampleCount));liveSamples=new Float32Array(0);liveSampleCount=0;liveMediaStream?.getTracks().forEach(track=>track.stop());if(liveAudioContext){try{await liveAudioContext.close()}catch{}}liveProcessor=liveSource=liveMediaStream=liveAudioContext=null;document.body.classList.add('recitation-session-paused');document.getElementById('startRec').disabled=true;document.getElementById('startFollow').disabled=recitationStopping||!asrReady;document.getElementById('startReview').disabled=recitationStopping||!asrReady;document.getElementById('stopRec').disabled=true;document.getElementById('recitationStartLabel').textContent='استأنف التسميع';document.getElementById('reciteLiveIndicator').textContent='متوقف';document.getElementById('asrResult').textContent='التسميع متوقف. المصحف ونتيجة قراءتك ما زالا ظاهرين.'+(rescoreUnavailable?' تعذّر تمييز الكلمات الخاطئة بالأحمر في هذه الجلسة.':'');document.getElementById('reciteLiveIndicator').textContent='جارٍ حفظ النتيجة…';if(asrWorker&&asrReady)asrWorker.postMessage({type:'stop'});else{const {session:finishedSession}=finalizeRecitationSession();if(finishedSession&&finishedSession.words.length)openSessionSummary(finishedSession);document.getElementById('startRec').disabled=!asrReady;}asrStatus('أُوقف الميكروفون؛ يمكنك مراجعة الصفحة أو استئناف التسميع.');}
+// --- screen lock / background: pause the session instead of ending it --------
+// iOS suspends the microphone when the screen locks or the app leaves the
+// foreground. The session must survive that: capture stops, while the session,
+// the recognized words and the engine state stay. An explicit resume re-acquires
+// the mic and continues from the same place; only an explicit stop finishes the
+// session and opens the summary.
+function guardMicEnd(stream){try{stream?.getAudioTracks?.().forEach(track=>track.addEventListener?.('ended',()=>{if(liveAudioContext)pauseLiveRecording('track_ended')}))}catch{}}
+function releaseWakeLock(){const sentinel=wakeLockSentinel;wakeLockSentinel=null;try{sentinel?.release?.()}catch{}}
+async function requestWakeLock(){
+  try{
+    if(!navigator.wakeLock?.request||wakeLockSentinel)return;
+    if(document.visibilityState!=='visible'||!liveAudioContext)return;
+    if(!document.body.classList.contains('recitation-session-active'))return;
+    const sentinel=await navigator.wakeLock.request('screen');
+    if(!liveAudioContext){try{sentinel?.release?.()}catch{}return}
+    wakeLockSentinel=sentinel;
+    sentinel.addEventListener?.('release',()=>{if(wakeLockSentinel===sentinel)wakeLockSentinel=null});
+  }catch{}
+}
+function setResumeButtonWide(wide){
+  const button=document.getElementById('startRec'),label=document.getElementById('recitationStartLabel');
+  if(!button||!label)return;
+  if(wide){
+    button.style.display='flex';button.style.alignItems='center';button.style.justifyContent='center';button.style.gap='8px';
+    button.style.width='auto';button.style.height='auto';button.style.minHeight='54px';button.style.paddingInline='20px';button.style.paddingBlock='12px';
+    button.style.borderRadius='999px';
+    label.style.display='inline';label.style.fontSize='15px';label.style.fontWeight='700';
+  }else{
+    for(const prop of ['display','alignItems','justifyContent','gap','width','height','minHeight','paddingInline','paddingBlock','borderRadius'])button.style[prop]='';
+    label.style.display='';label.style.fontSize='';label.style.fontWeight='';
+  }
+}
+function hideReciteWave(){const wave=document.getElementById('reciteWave');if(wave){wave.hidden=true;wave.style.display='none'}}
+function restoreReciteWave(){const wave=document.getElementById('reciteWave');if(wave)wave.style.display=''}
+function showPausedAffordance(){
+  if(!recitationPaused)return;
+  document.body.classList.add('recitation-session-paused');
+  const startRec=document.getElementById('startRec');
+  if(startRec){startRec.disabled=!asrReady;startRec.hidden=false}
+  document.getElementById('recitationStartLabel').textContent='استئناف التسميع';
+  setResumeButtonWide(true);hideReciteWave();
+  const stop=document.getElementById('stopRec');if(stop)stop.disabled=false;
+  const follow=document.getElementById('startFollow'),review=document.getElementById('startReview');
+  if(follow)follow.disabled=true;
+  if(review)review.disabled=true;
+  const indicator=document.getElementById('reciteLiveIndicator');
+  if(indicator)indicator.textContent='متوقف مؤقتًا';
+}
+function pauseLiveRecording(reason='hidden'){
+  if(recitationPaused||recitationStopping||!liveAudioContext)return false;
+  recitationPaused=true;recitationPauseReason=reason;
+  if(liveProcessor){try{liveProcessor.stop()}catch{}}
+  if(liveSource){try{liveSource.disconnect()}catch{}}
+  if(liveSampleCount){try{sendAudioChunk(liveSamples.subarray(0,liveSampleCount))}catch{}}
+  liveSamples=new Float32Array(0);liveSampleCount=0;
+  try{liveMediaStream?.getTracks().forEach(track=>track.stop())}catch{}
+  const context=liveAudioContext;
+  liveProcessor=liveSource=liveMediaStream=liveAudioContext=null;
+  if(context){try{context.close()}catch{}}
+  releaseWakeLock();
+  clearProvisionalSpeech();
+  hideReciteWave();
+  showPausedAffordance();
+  document.getElementById('asrResult').textContent='الميكروفون وقف لما الشاشة اتقفلت أو خرجت من التطبيق. جلسة التسميع ونتيجتها محفوظة زي ما هي؛ اضغط «استئناف التسميع» تكمل من نفس المكان، أو «إيقاف» لو خلصت.';
+  asrStatus('الجلسة متوقفة مؤقتًا. اضغط استئناف التسميع لما ترجع.');
+  try{diag.mark('paused',{reason})}catch{}
+  return true;
+}
+async function resumePausedRecording(){
+  if(recitationStarting||recitationStopping)return;
+  if(!recitationPaused){await startLiveRecording();return}
+  if(!asrReady||!asrWorker){asrStatus('حمّل محرك التسميع أولًا.');return}
+  if(liveAudioContext)return;
+  if(!navigator.mediaDevices?.getUserMedia||(!window.AudioContext&&!window.webkitAudioContext)){asrStatus('الميكروفون غير متاح في هذا المتصفح. افتح رتل عبر Safari على HTTPS.');return}
+  recitationStarting=true;
+  try{
+    const mediaStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    if(!recitationPaused||recitationSessionCancelled){mediaStream.getTracks().forEach(track=>track.stop());recitationStarting=false;return}
+    liveMediaStream=mediaStream;guardMicEnd(mediaStream);
+    const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+    liveAudioContext=new AudioContextClass({latencyHint:'interactive'});
+    await liveAudioContext.resume();
+    if(recitationSessionCancelled||!liveAudioContext){mediaStream.getTracks().forEach(track=>track.stop());liveAudioContext=null;recitationStarting=false;return}
+    liveSource=liveAudioContext.createMediaStreamSource(liveMediaStream);
+    liveSamples=new Float32Array(0);liveSampleCount=0;
+    const captureContext=liveAudioContext,captureSource=liveSource;
+    const capture=await startCapture(captureContext,captureSource,(chunk,at)=>{if(recitationSessionCancelled||captureContext!==liveAudioContext)return;latencyStats.chunk();try{diagChunk(at,chunk)}catch{}sendAudioChunk(chunk,at,true)},level=>{if(recitationSessionCancelled||captureContext!==liveAudioContext)return;micLevel=level;diag.bucket(Date.now(),'lvl',level);if(!micLevelFrame)micLevelFrame=requestAnimationFrame(()=>{micLevelFrame=0;document.documentElement.style.setProperty('--mic-level',String(Math.min(1,micLevel*9)));updateReciteWave(micLevel)})});
+    if(captureContext!==liveAudioContext){capture.stop();recitationStarting=false;return}
+    liveProcessor=capture;recitationStarting=false;recitationPaused=false;recitationPauseReason='';
+    document.body.classList.remove('recitation-session-paused');
+    setResumeButtonWide(false);restoreReciteWave();
+    document.getElementById('recitationStartLabel').textContent='ابدأ من أي مكان';
+    document.getElementById('startRec').disabled=true;
+    document.getElementById('stopRec').disabled=false;
+    document.getElementById('reciteLiveIndicator').textContent='يستمع الآن';
+    document.getElementById('asrResult').textContent='رجعت التسميع من نفس المكان. التعرّف تقريبي وقد يخطئ.';
+    asrStatus('التسميع يعمل محليًا على جهازك.');
+    requestWakeLock();
+    try{diag.mark('capture_resumed',{kind:capture.kind})}catch{}
+  }catch(error){
+    recitationStarting=false;
+    if(!liveAudioContext)showPausedAffordance();
+    asrStatus('تعذر فتح الميكروفون: '+(error.message||'تحقق من إذن الميكروفون.'));
+  }
+}
+// After a session is paused or stopped, the reader can move between mushaf pages to review what was recited.
+function recitationNavigate(delta){if(!document.body.classList.contains('recitation-session-paused'))return;const next=Math.max(1,Math.min(604,(recitationSvgPage||0)+delta));if(next===recitationSvgPage)return;showRecitationPage(next,{reveal:[]})}
+function setupRecitationNav(){
+  const paper=document.querySelector('.recitation-mushaf-paper');if(!paper||paper.dataset.nav)return;paper.dataset.nav='1';
+  let start=null;
+  paper.addEventListener('touchstart',e=>{start=e.changedTouches.length?{x:e.changedTouches[0].clientX,y:e.changedTouches[0].clientY}:null},{passive:true});
+  paper.addEventListener('touchend',e=>{if(!start||!e.changedTouches.length)return;const t=e.changedTouches[0],dx=t.clientX-start.x,dy=t.clientY-start.y;start=null;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.25)recitationNavigate(dx>0?1:-1)},{passive:true});
+  paper.style.touchAction='pan-y';const canvasHost=paper.querySelector('#liveRecitationText');if(canvasHost)canvasHost.style.touchAction='pan-y';
+}
+setupRecitationNav();
 function focusRecitedVerse(surah,ayah){revealRecitedAyah(surah,ayah);return true;}
 function setAwaitingMatch(on){document.querySelector('.recitation-mushaf-paper')?.classList.toggle('awaiting-match',Boolean(on));const wait=document.getElementById('recitationWaiting');if(on&&wait){wait.hidden=false;wait.classList.remove('hearing');const s=wait.querySelector('strong');if(s)s.textContent='ابدأ القراءة من أي موضع'}}
 function showProvisionalSpeech(text){if(activeReciteMode==='review')return;const box=document.getElementById('provisionalSpeech'),out=document.getElementById('provisionalSpeechText');if(!box||!out)return;const clean=String(text||'').replace(/[\u06E6\u0640]{2,}/g,'\u06E6').trim();if(!clean)return;out.textContent=clean.length>70?'…'+clean.slice(-70):clean;box.hidden=false}
@@ -366,10 +628,14 @@ function handleRecitationEvent(message){
  }else if(message.type==='word_verdicts'){
   if(deferRecitationEvidence(message))return;
   handleWordVerdicts(message);
+ }else if(message.type==='final_check_uncheckable'){
+  const uncheckSession=currentRecitationSession||summarySession;
+  if(uncheckSession){uncheckSession.uncheckableItems=Array.isArray(message.items)?message.items:[];scheduleSummaryRefresh();}
  }else if(message.type==='rescore_done'){
-  if(currentRecitationSession){const rs=currentRecitationSession.rescoreStats=currentRecitationSession.rescoreStats||{fails:{},final:null};if(message.reason==='final')rs.final={planned:Number(message.planned)||0,coveredAyahs:Number(message.coveredAyahs)||0,budgetSkipped:Number(message.budgetSkipped)||0};else rs.fails[message.reason]=(rs.fails[message.reason]||0)+1;}
+  const statSession=currentRecitationSession||summarySession;
+  if(statSession){const rs=statSession.rescoreStats=statSession.rescoreStats||{fails:{},final:null};if(message.reason==='final')rs.final={planned:Number(message.planned)||0,coveredAyahs:Number(message.coveredAyahs)||0,budgetSkipped:Number(message.budgetSkipped)||0};else rs.fails[message.reason]=(rs.fails[message.reason]||0)+1;}
  }else if(message.type==='rescore_unavailable'){
-  rescoreUnavailable=true;if(currentRecitationSession)currentRecitationSession.rescoreUnavailable=true;document.getElementById('asrResult').textContent='تعذّر تمييز الكلمات الخاطئة بالأحمر في هذه الجلسة؛ التسميع والمتابعة مستمران بدونه.';
+  rescoreUnavailable=true;const unavailSession=currentRecitationSession||summarySession;if(unavailSession)unavailSession.rescoreUnavailable=true;document.getElementById('asrResult').textContent='تعذّر تمييز الكلمات الخاطئة بالأحمر في هذه الجلسة؛ التسميع والمتابعة مستمران بدونه.';
  }else if(message.type==='correction_note'){
   const issue=message.issue;if(issue){saveRecitationWord(issue.surah,issue.ayah,Math.max(0,Number(issue.word)||0),'uncertain','uncertain');document.getElementById('asrResult').textContent='رصد المحرك احتمال تكرار كلمة في الآية '+toArabic(issue.ayah)+'؛ راجع الموضع.';}
  }
@@ -706,9 +972,17 @@ renderRecitationHistory();renderProgress();renderMistakesLog();
 // With ?diag=1 the panel also exports the last saved session's counters, so
 // diagnosing a finished session never requires recording a new one.
 try{renderDiagPanel()}catch{}
+// Build stamp (settings) and diag badge, so a phone's build and diag state are visible at a glance.
+try{
+  const buildSha=typeof __BUILD_SHA__!=='undefined'?__BUILD_SHA__:'local';
+  const note=document.getElementById('refreshAppStatus');
+  if(note){const stamp=document.createElement('p');stamp.id='buildStamp';stamp.className=note.className;stamp.textContent='رقم النسخة: '+buildSha+(diagEnabled()?' · وضع التشخيص شغال':'');note.after(stamp)}
+  if(diagEnabled()){const badge=document.createElement('div');badge.id='diagBadge';badge.textContent='DIAG · '+buildSha;badge.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 4px);z-index:9998;padding:2px 8px;border-radius:8px;background:#222c;color:#e8c968;font:600 10px system-ui;pointer-events:none;direction:ltr';document.body.append(badge)}
+}catch{}
 
-window.addEventListener('pagehide',()=>{if(liveAudioContext)stopLiveRecording();});
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&liveAudioContext)stopLiveRecording();});
+window.addEventListener('pagehide',()=>{if(liveAudioContext)pauseLiveRecording('pagehide')});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(liveAudioContext)pauseLiveRecording('hidden');return}if(recitationPaused)showPausedAffordance();else requestWakeLock()});
+window.addEventListener('pageshow',()=>{if(recitationPaused)showPausedAffordance()});
 
 installAppUpdate({button:document.getElementById('refreshApp'),status:document.getElementById('refreshAppStatus'),setApplying:value=>appUpdating=value,announce:text=>{document.getElementById('refreshAppStatus').textContent=text},isBusy:()=>Boolean(recitationStarting||liveMediaStream||liveAudioContext||recitationStopping||currentRecitationSession||settledUiTasks.size)});
 

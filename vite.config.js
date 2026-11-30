@@ -1,8 +1,12 @@
 import { defineConfig } from 'vite';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { execSync } from 'node:child_process';
+let sha = 'local';
+try { sha = execSync('git rev-parse --short=8 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || 'local'; } catch {}
 export default defineConfig({
   base: './',
+  define: { __BUILD_SHA__: JSON.stringify(sha) },
   publicDir: 'public-build',
   appType: 'spa',
   worker: { format: 'es' },
