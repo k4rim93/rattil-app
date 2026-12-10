@@ -80,6 +80,12 @@ export function initSettingsUi() {
   const syncTheme = () => seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode()));
   syncs.push(syncTheme); wrap.append(seg);
   new MutationObserver(syncTheme).observe(toggle, { subtree: true, childList: true, characterData: true });
+  // Sky motion: on by default so the home sky always moves; one tap makes it still.
+  const skySeg = el('div', 'st-seg'), skyState = () => (localStorage.getItem('rattil-sky-motion') === 'off' ? 'off' : 'on');
+  const applySky = () => { document.body.dataset.skyMotion = skyState(); };
+  const syncSky = () => skySeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.mode === skyState()));
+  for (const [k, l] of [['on', 'متحركة'], ['off', 'ثابتة']]) { const b = el('button', '', l); b.type = 'button'; b.dataset.mode = k; b.addEventListener('click', () => { localStorage.setItem('rattil-sky-motion', k); applySky(); syncSky(); }); skySeg.append(b); }
+  applySky(); syncSky(); wrap.append(el('div', 'st-sec', 'حركة السماء'), skySeg);
   // Reciter: pills built from the default-reciter select.
   const recSel = $('defaultReciter'); if (recSel) {
     hold.append(recSel.closest('.list-row') || recSel);
