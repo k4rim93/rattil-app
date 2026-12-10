@@ -269,9 +269,16 @@ body.light #refreshAppStatus.update-alert{background:#f6e9cd;border-color:#c0a25
 .app-shell>.sky-bg .sky-phase.active{opacity:1}
 body[data-sky=day] .app-shell>.sky-bg .sky-phase[data-phase=day]{width:200%;left:-100%;object-position:center top}
 body[data-sky=night] .app-shell>.sky-bg .sky-phase[data-phase=night]{width:180%;left:-80%}
-.app-shell>.sky-bg .sky-clouds{position:absolute;top:0;left:0;width:125%;height:100%;object-fit:cover;opacity:.55;animation:skyCloudDrift 6.5s linear infinite alternate;will-change:transform;pointer-events:none}
+.app-shell>.sky-bg .sky-clouds{position:absolute;top:0;left:0;width:125%;height:100%;object-fit:cover;opacity:.5;pointer-events:none;will-change:transform;transform:translateZ(0)}
+.app-shell>.sky-bg .sky-clouds--far{opacity:.34;animation:skyCloudFar 104s linear infinite alternate}
+.app-shell>.sky-bg .sky-clouds:not(.sky-clouds--far){animation:skyCloudNear 52s linear infinite alternate}
 .app-shell>.sky-bg .sky-tint{position:absolute;inset:0;background:linear-gradient(180deg,#0716294d 0%,#07162966 38%,#071522b8 100%);transition:background 2.5s ease-in-out}
-@keyframes skyCloudDrift{from{transform:translateX(-20%)}to{transform:translateX(0)}}
+@keyframes skyCloudNear{from{transform:translate3d(-11%,0,0) scale(1.04)}to{transform:translate3d(9%,0,0) scale(1.04)}}
+@keyframes skyCloudFar{from{transform:translate3d(8%,-1.6%,0) scale(1.06)}to{transform:translate3d(-8%,1.2%,0) scale(1.06)}}
+/* The sky itself drifts: the phase photo slowly zooms and pans, and two cloud layers move at different speeds. */
+body:not([data-sky-motion=off]) .app-shell>.sky-bg .sky-phase.active{animation:skyPan 78s ease-in-out infinite alternate;will-change:transform}
+@keyframes skyPan{from{transform:scale(1.02) translate3d(0,0,0)}to{transform:scale(1.14) translate3d(-2.4%,1.8%,0)}}
+body[data-sky-motion=off] .app-shell>.sky-bg .sky-phase,body[data-sky-motion=off] .app-shell>.sky-bg .sky-clouds{animation:none!important}
 body[data-sky=night] .app-shell>.sky-bg .sky-tint{background:linear-gradient(180deg,#07162914 0%,#07162933 40%,#07152299 100%)}
 body[data-sky=sunset] .app-shell>.sky-bg .sky-tint{background:linear-gradient(180deg,#11152530 0%,#1015224d 40%,#071522a6 100%)}
 body[data-sky=dawn] .app-shell>.sky-bg .sky-tint{background:linear-gradient(180deg,#0a183033 0%,#0a18304d 42%,#071522a8 100%)}
@@ -308,9 +315,9 @@ body:has(#view-home.active) .tabbar button{text-shadow:0 1px 8px #000c}
 /* Floating glass tabbar: keep last content scrollable clear of the pill + safe area. */
 .app-shell{padding-bottom:calc(124px + env(safe-area-inset-bottom))}
 
-/* Static sky under Reduce Motion; unset location spans the prayer grid. */
+/* Sky motion can be switched off in Settings; unset location spans the prayer grid. */
 #view-home .prayer-time-row.prayer-unset{grid-column:1/-1;display:block;width:100%;text-align:center;padding:18px 8px;line-height:1.9}
-@media(prefers-reduced-motion:reduce){.app-shell>.sky-bg .sky-clouds{animation:none!important;transform:translateX(-10%)}.app-shell>.sky-bg .sky-phase{transition:none!important}}
+@media(prefers-reduced-motion:reduce){.app-shell>.sky-bg .sky-phase{transition:none!important}.view{animation:none!important}}
 /* ==== Recitation session: navy/gold glass unification, diagnostics off session screen, live-listen cue ==== */
 body.recitation-session-active .perf-readout{display:none!important}
 body.recitation-session-active .recitation-reader-head strong{color:#f7dc8e}
