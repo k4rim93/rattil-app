@@ -4,7 +4,7 @@ export function initGoldenNav(api){
 const {showView,setPage,getPage,toArabic,readStore,writeStore,announce,setImmersive,normalize,indexData,loadIndexData,pageForReference,juzForReference,shortSurahName,quranApi,mushafIndex}=api;
 const $=id=>document.getElementById(id),body=document.body,view=$('view-quran');
 const digits=s=>String(s).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
-const reciters=[{id:'7',name:'مشاري راشد العفاسي'},{id:'6',name:'محمود خليل الحصري'},{id:'9',name:'محمد صديق المنشاوي'},{id:'mp3-yasser',name:'ياسر الدوسري'}];
+const reciters=[{id:'7',name:'مشاري راشد العفاسي'},{id:'6',name:'محمود خليل الحصري'},{id:'9',name:'محمد صديق المنشاوي'},{id:'mp3-yasser',name:'ياسر الدوسري'},{id:'mp3-badr',name:'بدر التركي'}];
 const store={get:(k,d)=>readStore(k,d),set:(k,v)=>writeStore(k,v)};
 // ---- title strip + hizb indicator
 const progress=document.createElement('div');progress.id='gqProgress';progress.hidden=true;progress.innerHTML='<i id="gqBarFill"></i><span id="gqHizb"></span><b id="gqPageNum"></b>';view.append(progress);
